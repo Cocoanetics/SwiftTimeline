@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Cocoanetics/SwiftTimeline/main/Schema/project.schema.json",
+  "title": "SwiftTimeline project (ClawdCast project.json)",
+  "description": "A timeline of tracks and clips. The ClawdCast keys (master, tracks, clips, policy) keep their meaning; every other key is an optional SwiftTimeline extension, so existing ClawdCast projects stay valid. Unknown keys are ignored. Times are in seconds; paths are relative to the project file.",
+  "type": "object",
+  "properties": {
+    "master": { "$ref": "#/$defs/master" },
+    "tracks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/track" }
+    },
+    "policy": { "$ref": "#/$defs/policy" },
+    "metadata": {
+      "description": "Extension: tags written into .m4a (iTunes ilst) and .mp3 (ID3v2.3).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "artist": { "type": "string" },
+        "album": { "type": "string" },
+        "genre": { "type": "string" },
+        "year": { "type": "string" },
+        "comment": { "type": "string" },
+        "language": { "type": "string", "description": "BCP 47 language (en, de-AT); tags the .m4a tracks so players match chapter titles." }
+      }
+    },
+    "chapters": {
+      "description": "Extension: chapter markers. Clips can also start a chapter with their own `chapter` key.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/chapter" }
+    },
+    "cover": {
+      "description": "Extension: cover art (JPEG or PNG) for .m4a and .mp3.",
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "gain": {
+      "description": "A linear factor (ClawdCast: 1.0 = unity) or, as an extension, a decibel string such as \"-6 dB\".",
+      "oneOf": [
+        { "type": "number", "minimum": 0 },
+        { "type": "string", "pattern": "^\\s*-?[0-9]+(\\.[0-9]+)?\\s*([dD][bB])?\\s*$" }
+      ]
+    },
+    "switch": {
+      "description": "A policy switch: true/false (ClawdCast), or a string/object (\"off\", {\"enabled\": false}).",
+      "oneOf": [
+        { "type": "boolean" },
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "object" }
+      ]
+    },
+    "master": {
+      "type": "object",
+      "properties": {
+        "volume": { "$ref": "#/$defs/gain", "description": "Master gain after summing the tracks." },
+        "sample_rate": { "type": "integer", "minimum": 8000, "description": "Extension: render rate in Hz (default 48000)." },
+        "channels": { "enum": [1, 2], "description": "Extension: render channels (default 2)." }
+      }
+    },
+    "policy": {
+      "description": "ClawdCast's production policy.",
+      "type": "object",
+      "properties": {
+        "whole_speech": { "$ref": "#/$defs/switch", "description": "Narration (clips with text) is never cropped, split, faded or stretched: `duration`, `in` and fades are ignored for it." },
+        "alignment_audio_edits": { "$ref": "#/$defs/switch", "description": "Whether alignment-driven audio edits were allowed upstream (informational)." },
+        "silence_removal": { "$ref": "#/$defs/switch", "description": "Whether silence removal was allowed upstream (informational; the renderer never removes silence)." },
+        "time_stretch": { "$ref": "#/$defs/switch", "description": "Whether time stretching was allowed upstream (informational; the renderer never stretches)." }
+      }
+    },
+    "track": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Track name; also the speaker name for subtitles." },
+        "type": {
+          "description": "What the track carries. Omitted = audio. `speaker_metadata` (ClawdCast) is never mixed. Extensions: speech, music, effects; video (its sound is mixed), image and title (visual only, for the video render).",
+          "type": "string",
+          "examples": ["speaker_metadata", "speech", "music", "effects", "video", "image", "title"]
+        },
+        "volume": { "$ref": "#/$defs/gain" },
+        "pan": { "type": "number", "minimum": -1, "maximum": 1, "description": "-1 left … 0 centre … 1 right (balance law)." },
+        "reverb": { "type": "number", "minimum": 0, "maximum": 1, "description": "Reverb send, 0 dry … 1 full." },
+        "offset": { "type": "number", "description": "Seconds added to every clip start on the track." },
+        "level_db": { "type": "number", "description": "Extension: fixed level in dB on top of `volume`, e.g. -18 for a music bed." },
+        "clips": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/clip" }
+        }
+      }
+    },
+    "clip": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Extension: audio (default), video (sound is mixed), image or title (visual only).",
+          "type": "string",
+          "examples": ["audio", "video", "image", "title"]
+        },
+        "file": { "type": "string", "description": "Media file." },
+        "start": { "type": "number", "description": "Position on the timeline (before the track offset)." },
+        "duration": { "type": "number", "minimum": 0, "description": "Length on the timeline; ignored for narration under whole_speech." },
+        "volume": { "$ref": "#/$defs/gain" },
+        "text": { "type": "string", "description": "Spoken text (subtitles), or the text of a title clip. A clip with text is narration." },
+        "in": { "type": "number", "minimum": 0, "description": "Extension: seconds into the source where playback starts." },
+        "fade_in": { "type": "number", "minimum": 0, "description": "Extension: fade-in seconds (never on protected narration)." },
+        "fade_out": { "type": "number", "minimum": 0, "description": "Extension: fade-out seconds (never on protected narration)." },
+        "loop": { "type": "boolean", "description": "Extension: repeat the source to fill `duration`." },
+        "chapter": { "type": "string", "description": "Extension: a chapter starting with this clip." },
+        "speaker": { "type": "string", "description": "Extension: speaker for subtitles (default: track name)." },
+        "alignment": {
+          "description": "Extension: character timing (ElevenLabs with-timestamps format), as a JSON file path or inline. Times are relative to the start of the clip's audio.",
+          "oneOf": [
+            { "type": "string" },
+            { "$ref": "#/$defs/alignment" },
+            {
+              "type": "object",
+              "properties": { "alignment": { "$ref": "#/$defs/alignment" } },
+              "required": ["alignment"]
+            }
+          ]
+        },
+        "elevenlabs": {
+          "description": "Extension: the ElevenLabs take this clip is generated from. A resolver (e.g. on SwiftElevenLabs) generates it into `file`; an existing `file` is used as is.",
+          "type": "object",
+          "properties": {
+            "voice_id": { "type": "string" },
+            "model_id": { "type": "string" },
+            "text": { "type": "string", "description": "Defaults to the clip's text." },
+            "settings": { "type": "object", "description": "Voice settings, passed through." }
+          },
+          "required": ["voice_id"]
+        }
+      }
+    },
+    "alignment": {
+      "type": "object",
+      "properties": {
+        "characters": { "type": "array", "items": { "type": "string" } },
+        "character_start_times_seconds": { "type": "array", "items": { "type": "number" } },
+        "character_end_times_seconds": { "type": "array", "items": { "type": "number" } }
+      },
+      "required": ["characters", "character_start_times_seconds", "character_end_times_seconds"]
+    },
+    "chapter": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "start": { "type": "number" },
+        "end": { "type": "number", "description": "Default: the next chapter's start, or the end." },
+        "url": { "type": "string" },
+        "image": { "type": "string" }
+      },
+      "required": ["title", "start"]
+    }
+  }
+}
