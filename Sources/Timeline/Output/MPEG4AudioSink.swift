@@ -153,13 +153,12 @@ final class MPEG4AudioSink: AudioSink {
 			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "the AAC encoder rejected audio")
 		}
 		framesWritten += Int64(frames)
-		try appendChapters(upTo: Double(framesWritten) / sampleRate, waiting: false)
+		try appendChapters(waiting: false)
 	}
 
 	func finish() async throws {
 		audioInput.markAsFinished()
-		try appendChapters(upTo: .infinity, waiting: true)
-		chapterInput?.markAsFinished()
+		try appendChapters(waiting: true)
 		writer.endSession(atSourceTime: CMTime(value: framesWritten, timescale: CMTimeScale(sampleRate)))
 		await writer.finishWriting()
 		if writer.status != .completed {
@@ -167,21 +166,28 @@ final class MPEG4AudioSink: AudioSink {
 		}
 	}
 
-	/// Appends the chapters that start before `time`. Without `waiting`, stops at
-	/// the first one the writer is not ready for (it is retried after more audio).
-	private func appendChapters(upTo time: Double, waiting: Bool) throws {
+	/// Appends pending chapter samples. Without `waiting`, stops at the first one
+	/// the writer is not ready for; it is retried after the next audio.
+	///
+	/// Chapters are sparse, so the writer's interleaving holds the audio back until
+	/// the chapter track has data past the audio's time: they are fed as soon as the
+	/// chapter input accepts them, also while the audio waits (``waitUntilReady(_:)``).
+	private func appendChapters(waiting: Bool) throws {
 		guard let chapterInput else { return }
-		while let marker = pendingChapters.first, marker.start <= time {
-			if waiting {
+		while let marker = pendingChapters.first {
+			if !chapterInput.isReadyForMoreMediaData {
+				guard waiting else { return }
 				try waitUntilReady(chapterInput)
-			} else if !chapterInput.isReadyForMoreMediaData {
-				return
 			}
 			let sample = try Self.chapterSample(marker, description: chapterInput.sourceFormatHint)
 			guard chapterInput.append(sample) else {
 				throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "cannot append a chapter")
 			}
 			pendingChapters.removeFirst()
+			if pendingChapters.isEmpty {
+				// An open input with no data ahead holds the interleaving back.
+				chapterInput.markAsFinished()
+			}
 		}
 	}
 
@@ -193,6 +199,9 @@ final class MPEG4AudioSink: AudioSink {
 			}
 			if Date() > deadline {
 				throw TimelineError.writeFailed(url, underlying: "the writer stopped accepting \(input.mediaType.rawValue) data")
+			}
+			if input !== chapterInput {
+				try appendChapters(waiting: false)
 			}
 			Thread.sleep(forTimeInterval: 0.001)
 		}

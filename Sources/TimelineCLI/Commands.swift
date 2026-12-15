@@ -144,7 +144,9 @@ struct MasterCommand: AsyncParsableCommand {
 				metadata.metadata = tags
 			}
 		}
-		let settings = Mastering.Settings(targetLoudness: lufs, truePeakCeiling: truePeak)
+		// A mono MP3 is mastered on the downmix, so the target holds for the file.
+		let mono = AudioOutputFormat(url: outputURL) == .mp3 && encoding.mp3Preset.isMono
+		let settings = Mastering.Settings(targetLoudness: lufs, truePeakCeiling: truePeak, downmixToMono: mono)
 		let report = try await Mastering.master(input: inputURL, settings: settings) { sampleRate, channels in
 			try encoding.makeSink(url: outputURL, sampleRate: sampleRate, channelCount: channels, metadata: metadata)
 		}
@@ -152,7 +154,7 @@ struct MasterCommand: AsyncParsableCommand {
 			try printJSON(report)
 		} else {
 			print("Input:  \(formatted(report.input.integratedLoudness, "LUFS")), LRA \(formatted(report.input.loudnessRange, "LU")), true peak \(formatted(report.input.truePeak, "dBTP"))")
-			print("Gain:   \(String(format: "%+.2f", report.gain)) dB, limiter up to \(String(format: "%.2f", max(0, report.maximumGainReduction))) dB at \(String(format: "%.2f", report.limiterCeiling)) dBTP")
+			print("Gain:   \(String(format: "%+.2f", report.gain)) dB, limiter up to \(String(format: "%.2f", report.maximumGainReduction)) dB at \(String(format: "%.2f", report.limiterCeiling)) dBTP")
 			print("Output: \(formatted(report.output.integratedLoudness, "LUFS")), LRA \(formatted(report.output.loudnessRange, "LU")), true peak \(formatted(report.output.truePeak, "dBTP"))")
 			if let format = AudioOutputFormat(url: outputURL), format == .m4a || format == .mp3 {
 				print("Note: the figures are for the signal before \(format == .mp3 ? "MP3" : "AAC") encoding; run `timeline measure` on \(outputURL.lastPathComponent) to check the encoded file.")

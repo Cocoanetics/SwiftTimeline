@@ -60,7 +60,7 @@ public final class TruePeakLimiter {
 	}
 
 	/// The largest gain reduction so far, in dB (positive).
-	public var maximumGainReduction: Double { -20 * log10(minimumGain) }
+	public var maximumGainReduction: Double { minimumGain >= 1 ? 0 : -20 * log10(minimumGain) }
 
 	/// Limits a chunk. The output is shorter by the remaining latency at the start;
 	/// call ``flush()`` at the end to get the tail.

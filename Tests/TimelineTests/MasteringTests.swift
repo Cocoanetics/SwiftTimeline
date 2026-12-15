@@ -48,6 +48,24 @@ struct MasteringTests {
 		}
 	}
 
+	@Test("Mono output is mastered on the downmix, so it meets the target")
+	func monoDownmix() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let input = try Signals.writeWAV(Signals.sine(level: -20, seconds: 10), to: directory.appendingPathComponent("in.wav"))
+		var sink: MemoryAudioSink?
+		let settings = Mastering.Settings(targetLoudness: -19, truePeakCeiling: -1, downmixToMono: true)
+		let report = try await Mastering.master(input: input, settings: settings) { _, channels in
+			let memory = MemoryAudioSink(channelCount: channels)
+			sink = memory
+			return memory
+		}
+		let output = try #require(sink).chunk
+		#expect(output.channelCount == 1)
+		#expect(abs(LoudnessMeter.measure(output, sampleRate: 48000).integratedLoudness - -19) <= 0.05)
+		#expect(abs(report.output.integratedLoudness - -19) <= 0.05)
+	}
+
 	@Test("Silent input is refused")
 	func silentInput() async throws {
 		let directory = try Signals.temporaryDirectory()

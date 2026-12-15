@@ -100,6 +100,34 @@ struct OutputTests {
 		#expect(identifiers.contains(.iTunesMetadataSongName))
 	}
 
+	@Test("Chapters far apart do not stall the AAC writer")
+	func sparseChapters() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent("long.m4a")
+		let metadata = OutputMetadata(chapters: [
+			ChapterMarker(title: "A", start: 1, end: 12),
+			ChapterMarker(title: "B", start: 12, end: 23),
+			ChapterMarker(title: "C", start: 23, end: 30)
+		])
+		let sink = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2, metadata: metadata)
+		// Chunks of the size the mastering pass writes.
+		let audio = Signals.sine(frequency: 440, level: -12, seconds: 30)
+		var start = 0
+		while start < audio.frameCount {
+			let end = min(start + 65536, audio.frameCount)
+			try sink.write(AudioChunk(channels: audio.channels.map { Array($0[start..<end]) }))
+			start = end
+		}
+		try await sink.finish()
+		let asset = AVURLAsset(url: url)
+		let locales = try await asset.load(.availableChapterLocales)
+		let locale = try #require(locales.first)
+		let groups = try await asset.loadChapterMetadataGroups(withTitleLocale: locale, containingItemsWithCommonKeys: [])
+		#expect(groups.count == 3)
+		#expect(abs(try await asset.load(.duration).seconds - 30) < 0.1)
+	}
+
 	@Test("Unknown extensions and MP3 without TimelineMP3 are refused")
 	func refused() {
 		#expect(throws: TimelineError.self) {
