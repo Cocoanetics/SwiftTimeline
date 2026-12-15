@@ -62,8 +62,24 @@ struct MasteringTests {
 		}
 		let output = try #require(sink).chunk
 		#expect(output.channelCount == 1)
-		#expect(abs(LoudnessMeter.measure(output, sampleRate: 48000).integratedLoudness - -19) <= 0.05)
+		#expect(abs(try LoudnessMeter.measure(output, sampleRate: 48000).integratedLoudness - -19) <= 0.05)
 		#expect(abs(report.output.integratedLoudness - -19) <= 0.05)
+	}
+
+	@Test("Non-finite or out-of-range targets are refused before any output exists",
+	      arguments: [(Double.nan, -1.0), (-16.0, Double.nan), (Double.infinity, -1.0), (-16.0, 3.0)] as [(Double, Double)])
+	func invalidTargets(target: Double, ceiling: Double) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let input = try Signals.writeWAV(Signals.sine(level: -20, seconds: 1), to: directory.appendingPathComponent("in.wav"))
+		var sinks = 0
+		await #expect(throws: TimelineError.self) {
+			_ = try await Mastering.master(input: input, settings: Mastering.Settings(targetLoudness: target, truePeakCeiling: ceiling)) { _, channels in
+				sinks += 1
+				return MemoryAudioSink(channelCount: channels)
+			}
+		}
+		#expect(sinks == 0)
 	}
 
 	@Test("Silent input is refused")
@@ -79,7 +95,7 @@ struct MasteringTests {
 	}
 
 	@Test("The limiter holds a hot signal under the ceiling")
-	func limiterCeiling() {
+	func limiterCeiling() throws {
 		let limiter = TruePeakLimiter(sampleRate: 48000, channelCount: 2, ceilingDBTP: -3)
 		let hot = Signals.sine(frequency: 997, level: 0, seconds: 3)
 		var output = limiter.process(hot)
@@ -90,7 +106,7 @@ struct MasteringTests {
 		#expect(output.frameCount == hot.frameCount)
 		// Skip the first look-ahead window, where the gain ramps down.
 		let settled = AudioChunk(channels: output.channels.map { Array($0[2400...]) })
-		let measured = LoudnessMeter.measure(settled, sampleRate: 48000)
+		let measured = try LoudnessMeter.measure(settled, sampleRate: 48000)
 		#expect(measured.truePeak <= -3 + 0.1)
 	}
 }

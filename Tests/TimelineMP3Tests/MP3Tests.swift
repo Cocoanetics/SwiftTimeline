@@ -55,6 +55,15 @@ struct MP3Tests {
 		#expect(String(bytes: intro, encoding: .isoLatin1)?.contains("WXXX") == true)
 	}
 
+	@Test("More than two channels are refused before a file is created")
+	func surroundRefused() {
+		let url = FileManager.default.temporaryDirectory.appendingPathComponent("SwiftTimelineMP3-\(UUID().uuidString).mp3")
+		#expect(throws: TimelineError.self) {
+			_ = try MP3FileWriter(url: url, sampleRate: 48000, channelCount: 6)
+		}
+		#expect(!FileManager.default.fileExists(atPath: url.path))
+	}
+
 	@Test("Syncsafe sizes use seven bits per byte")
 	func syncsafe() {
 		#expect(ID3Tag.syncsafe(0x0FFF_FFFF) == [0x7F, 0x7F, 0x7F, 0x7F])

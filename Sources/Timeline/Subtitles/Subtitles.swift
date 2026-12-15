@@ -58,7 +58,7 @@ public enum Subtitles {
 				var clipCues: [SubtitleCue]
 				if let source = clip.alignment {
 					let alignment = try load(source, project: project)
-					clipCues = alignedCues(alignment, offset: start - placement.sourceStart, until: start + length, options: options)
+					clipCues = alignedCues(alignment, offset: start - placement.sourceStart, from: start, until: start + length, options: options)
 				} else {
 					clipCues = []
 				}
@@ -154,20 +154,23 @@ public enum Subtitles {
 		return words
 	}
 
-	static func alignedCues(_ alignment: Alignment, offset: Double, until clipEnd: Double, options: Options) -> [SubtitleCue] {
+	/// Cues from aligned words, shifted by `offset` onto the timeline. Only words
+	/// inside the rendered part of the clip (`clipStart`…`clipEnd`) are kept: an
+	/// in-point or a crop removes the words outside it.
+	static func alignedCues(_ alignment: Alignment, offset: Double, from clipStart: Double, until clipEnd: Double, options: Options) -> [SubtitleCue] {
 		var cues: [SubtitleCue] = []
 		var pending: [Word] = []
 		func flush() {
 			guard let first = pending.first, let last = pending.last else { return }
 			let text = pending.map(\.text).joined(separator: " ")
-			let start = first.start + offset
+			let start = max(first.start + offset, clipStart)
 			let end = min(last.end + offset, clipEnd)
 			if end > start {
 				cues.append(SubtitleCue(start: start, end: end, text: text))
 			}
 			pending.removeAll()
 		}
-		for word in words(alignment) {
+		for word in words(alignment) where word.end + offset > clipStart && word.start + offset < clipEnd {
 			if let last = pending.last {
 				let length = pending.map(\.text.count).reduce(pending.count - 1, +)
 				let paused = word.start - last.end >= options.pauseThreshold

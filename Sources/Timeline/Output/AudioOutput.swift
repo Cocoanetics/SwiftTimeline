@@ -127,3 +127,24 @@ public enum AudioOutput {
 		}
 	}
 }
+
+extension AudioOutput {
+	/// Refuses to write `output` when it is the same file as any of `inputs`,
+	/// including through a symbolic or hard link. Writing would truncate the
+	/// input before it is read again (mastering reads its input twice; a mix
+	/// reads its sources while writing).
+	public static func checkNotOverwriting(_ output: URL, inputs: [URL]) throws {
+		guard let target = fileIdentity(output) else { return }
+		for input in inputs where fileIdentity(input) == target {
+			throw TimelineError.invalidArgument("The output \(output.path) is the input \(input.path); write to a different file")
+		}
+	}
+
+	/// Device and inode of the file a path leads to (following symbolic links), or
+	/// `nil` when it does not exist.
+	static func fileIdentity(_ url: URL) -> [UInt64]? {
+		var info = stat()
+		guard stat(url.path, &info) == 0 else { return nil }
+		return [UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino)]
+	}
+}

@@ -142,6 +142,63 @@ struct MixTests {
 		#expect(cropped.placement(track: 0, clip: 0)?.length == 48000)
 	}
 
+	@Test("A looped bed trimmed before zero enters the loop at the right phase and repeats the whole source",
+	      arguments: [(-0.5, 0.5), (-2.3, 0.3)])
+	func loopTrimmedBeforeZero(start: Double, phase: Double) async throws {
+		let directory = try makeMedia()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let duration = 3 - start - 0.5
+		let project = Project(
+			tracks: [Track(name: "Bed", kind: .music, clips: [Clip(file: "b.wav", start: start, duration: duration, loop: true)])],
+			baseURL: directory
+		)
+		let plan = try await MixPlan.make(project: project)
+		let placement = try #require(plan.placement(track: 0, clip: 0))
+		#expect(abs(placement.sourceStart - phase) < 1e-9)
+		#expect(abs(placement.sourceAvailable - (1 - phase)) < 1e-9)
+		#expect(placement.loopStart == 0)
+		#expect(placement.loopLength == 1)
+		let (mix, _) = try await render(project)
+		#expect(mix.frameCount == 120_000)
+		// Output frame n plays source frame (n + phase) modulo the one-second source.
+		let amplitude = pow(10, -12.0 / 20)
+		let offset = Int((phase * 48000).rounded())
+		for frame in [6000, 30000, 80000, 110_000] {
+			let source = (frame + offset) % 48000
+			let expected = Float(amplitude * sin(2 * Double.pi * 660 * Double(source) / 48000))
+			#expect(abs(mix.channels[0][frame] - expected) < 1e-3, "frame \(frame)")
+		}
+	}
+
+	@Test("whole_speech protects the speech in video clips too")
+	func spokenVideo() async throws {
+		let directory = try makeMedia()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let project = Project(
+			tracks: [Track(name: "Camera", kind: .video, clips: [
+				Clip(kind: .video, file: "a.wav", start: 0, duration: 1, text: "Hello from the interview.", sourceStart: 0.5, fadeIn: 0.2)
+			])],
+			policy: Policy(wholeSpeech: true),
+			baseURL: directory
+		)
+		let placement = try #require(try await MixPlan.make(project: project).placement(track: 0, clip: 0))
+		#expect(placement.isProtectedNarration)
+		#expect(placement.length == 2 * 48000)
+		#expect(placement.sourceStart == 0)
+		#expect(placement.fadeIn == 0)
+		#expect(Clip(kind: .video, start: 0, text: "Hi").isNarration)
+		#expect(!Clip(kind: .title, start: 0, text: "Hi").isNarration)
+	}
+
+	@Test("A silent mix report encodes its peak as null")
+	func silentReportJSON() throws {
+		let report = MixReport(duration: 1, sampleRate: 48000, channels: 2, clips: 0, samplePeak: -.infinity, warnings: [])
+		let json = String(bytes: try JSONEncoder().encode(report), encoding: .utf8) ?? ""
+		#expect(json.contains("\"sample_peak_dbfs\":null"))
+		let decoded = try JSONDecoder().decode(MixReport.self, from: Data(json.utf8))
+		#expect(decoded.samplePeak == -.infinity)
+	}
+
 	@Test("Looped beds repeat to fill their duration")
 	func looping() async throws {
 		let directory = try makeMedia()

@@ -1,4 +1,5 @@
 import Accelerate
+import AVFoundation
 import Foundation
 
 /// Loudness and peak figures for a programme.
@@ -118,10 +119,18 @@ public final class LoudnessMeter {
 	private var samplePeak: Float = 0
 	private let truePeak: TruePeakDetector
 
-	public init(sampleRate: Double, channelCount: Int) {
+	/// A meter for mono, stereo, or 5.0/5.1 in the BS.1770 / WAV order
+	/// (L R C [LFE] Ls Rs). Other channel counts need a layout: use
+	/// ``init(sampleRate:channelWeights:)`` with ``channelWeights(channelCount:layout:)``.
+	public convenience init(sampleRate: Double, channelCount: Int) throws {
+		try self.init(sampleRate: sampleRate, channelWeights: Self.channelWeights(channelCount: channelCount, layout: nil))
+	}
+
+	/// A meter with explicit BS.1770 channel weights (1 front, 1.41 surround, 0 LFE).
+	public init(sampleRate: Double, channelWeights: [Double]) {
 		self.sampleRate = sampleRate
-		self.channelCount = channelCount
-		weights = Self.channelWeights(channelCount)
+		channelCount = channelWeights.count
+		weights = channelWeights
 		subblockLength = max(1, Int((sampleRate / 10).rounded()))
 		setup = vDSP_biquad_CreateSetupD(Self.kWeightingCoefficients(sampleRate: sampleRate), 2)
 		delays = Array(repeating: [Double](repeating: 0, count: 2 * 2 + 2), count: channelCount)
@@ -137,7 +146,8 @@ public final class LoudnessMeter {
 	/// Measures a whole file.
 	public static func measure(url: URL) throws -> LoudnessMeasurement {
 		let reader = try AudioFileReader(url: url)
-		let meter = LoudnessMeter(sampleRate: reader.sampleRate, channelCount: reader.channelCount)
+		let weights = try channelWeights(channelCount: reader.channelCount, layout: reader.channelLayout)
+		let meter = LoudnessMeter(sampleRate: reader.sampleRate, channelWeights: weights)
 		while let chunk = try reader.read() {
 			meter.process(chunk)
 		}
@@ -145,8 +155,8 @@ public final class LoudnessMeter {
 	}
 
 	/// Measures samples in memory.
-	public static func measure(_ chunk: AudioChunk, sampleRate: Double) -> LoudnessMeasurement {
-		let meter = LoudnessMeter(sampleRate: sampleRate, channelCount: chunk.channelCount)
+	public static func measure(_ chunk: AudioChunk, sampleRate: Double) throws -> LoudnessMeasurement {
+		let meter = try LoudnessMeter(sampleRate: sampleRate, channelCount: chunk.channelCount)
 		meter.process(chunk)
 		return meter.result()
 	}
@@ -202,7 +212,7 @@ public final class LoudnessMeter {
 		return LoudnessMeasurement(
 			integratedLoudness: Self.gatedLoudness(momentary, relativeGate: -10),
 			loudnessRange: Self.loudnessRange(shortTerm),
-			truePeak: Self.decibels(Double(max(truePeak.peak, samplePeak))),
+			truePeak: Self.decibels(Double(max(truePeak.finalPeak, samplePeak))),
 			samplePeak: Self.decibels(Double(samplePeak)),
 			maxMomentaryLoudness: momentary.map(Self.loudness).max() ?? -.infinity,
 			maxShortTermLoudness: shortTerm.map(Self.loudness).max() ?? -.infinity,
@@ -267,12 +277,78 @@ public final class LoudnessMeter {
 		return percentile(0.95) - percentile(0.10)
 	}
 
-	/// Channel weights: 1.0 for front channels, 1.41 for surrounds, 0 for LFE.
-	static func channelWeights(_ count: Int) -> [Double] {
+	/// BS.1770 channel weights: 1.0 for front channels, 1.41 for surrounds, 0 for LFE.
+	///
+	/// Mono and stereo are all 1.0. Otherwise the channel labels of `layout`
+	/// decide; without a usable layout, 5 and 6 channels are taken in the
+	/// BS.1770 / WAV order (L R C [LFE] Ls Rs), and any other count is refused
+	/// rather than measured with guessed weights.
+	public static func channelWeights(channelCount count: Int, layout: AVAudioChannelLayout?) throws -> [Double] {
+		guard count > 2 else { return Array(repeating: 1, count: max(count, 0)) }
+		if let layout, let labels = channelLabels(layout), labels.count == count {
+			let weights = labels.map(weight(for:))
+			if !weights.contains(nil) {
+				return weights.compactMap { $0 }
+			}
+		}
 		switch count {
 		case 5: return [1, 1, 1, 1.41, 1.41]
 		case 6: return [1, 1, 1, 0, 1.41, 1.41]
-		default: return Array(repeating: 1, count: count)
+		default:
+			throw TimelineError.invalidArgument(
+				"Cannot measure \(count) channels without a channel layout that names them (LFE and surround channels are weighted differently)"
+			)
+		}
+	}
+
+	/// The BS.1770 weight of a speaker position, or `nil` when it is unknown.
+	static func weight(for label: AudioChannelLabel) -> Double? {
+		switch label {
+		case kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LFE2:
+			return 0
+		case kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround,
+		     kAudioChannelLabel_LeftSurroundDirect, kAudioChannelLabel_RightSurroundDirect,
+		     kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight,
+		     kAudioChannelLabel_CenterSurround, kAudioChannelLabel_CenterSurroundDirect:
+			return 1.41
+		case kAudioChannelLabel_Unknown, kAudioChannelLabel_Unused:
+			return nil
+		default:
+			// Discrete (unlabelled) channels say nothing about their position.
+			return label >= kAudioChannelLabel_Discrete_0 ? nil : 1
+		}
+	}
+
+	/// The speaker label of every channel in a layout, expanding layout tags and bitmaps.
+	static func channelLabels(_ layout: AVAudioChannelLayout) -> [AudioChannelLabel]? {
+		let pointer = layout.layout
+		let tag = pointer.pointee.mChannelLayoutTag
+		guard let descriptionsOffset = MemoryLayout<AudioChannelLayout>.offset(of: \.mChannelDescriptions) else { return nil }
+		func labels(in raw: UnsafeRawPointer) -> [AudioChannelLabel] {
+			let count = Int(raw.assumingMemoryBound(to: AudioChannelLayout.self).pointee.mNumberChannelDescriptions)
+			let descriptions = raw.advanced(by: descriptionsOffset).assumingMemoryBound(to: AudioChannelDescription.self)
+			return (0..<count).map { descriptions[$0].mChannelLabel }
+		}
+		if tag == kAudioChannelLayoutTag_UseChannelDescriptions {
+			return labels(in: UnsafeRawPointer(pointer))
+		}
+		var bitmap = pointer.pointee.mChannelBitmap
+		var layoutTag = tag
+		let property = tag == kAudioChannelLayoutTag_UseChannelBitmap ? kAudioFormatProperty_ChannelLayoutForBitmap : kAudioFormatProperty_ChannelLayoutForTag
+		return withUnsafeMutableBytes(of: &bitmap) { bitmapBytes in
+			withUnsafeMutableBytes(of: &layoutTag) { tagBytes in
+				let specifier = property == kAudioFormatProperty_ChannelLayoutForBitmap ? bitmapBytes : tagBytes
+				var size: UInt32 = 0
+				guard AudioFormatGetPropertyInfo(property, UInt32(specifier.count), specifier.baseAddress, &size) == noErr, size > 0 else {
+					return nil
+				}
+				let expanded = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioChannelLayout>.alignment)
+				defer { expanded.deallocate() }
+				guard AudioFormatGetProperty(property, UInt32(specifier.count), specifier.baseAddress, &size, expanded) == noErr else {
+					return nil
+				}
+				return labels(in: expanded)
+			}
 		}
 	}
 

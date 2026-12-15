@@ -23,6 +23,40 @@ public struct MixReport: Codable, Sendable, Equatable {
 		case samplePeak = "sample_peak_dbfs"
 		case warnings
 	}
+
+	public init(duration: Double, sampleRate: Double, channels: Int, clips: Int, samplePeak: Double, warnings: [String]) {
+		self.duration = duration
+		self.sampleRate = sampleRate
+		self.channels = channels
+		self.clips = clips
+		self.samplePeak = samplePeak
+		self.warnings = warnings
+	}
+
+	public init(from decoder: any Decoder) throws {
+		let container = try decoder.container(keyedBy: CodingKeys.self)
+		duration = try container.decode(Double.self, forKey: .duration)
+		sampleRate = try container.decode(Double.self, forKey: .sampleRate)
+		channels = try container.decode(Int.self, forKey: .channels)
+		clips = try container.decode(Int.self, forKey: .clips)
+		samplePeak = try container.decodeIfPresent(Double.self, forKey: .samplePeak) ?? -.infinity
+		warnings = try container.decode([String].self, forKey: .warnings)
+	}
+
+	public func encode(to encoder: any Encoder) throws {
+		// JSON has no -inf: a silent mix's peak is written as null.
+		var container = encoder.container(keyedBy: CodingKeys.self)
+		try container.encode(duration, forKey: .duration)
+		try container.encode(sampleRate, forKey: .sampleRate)
+		try container.encode(channels, forKey: .channels)
+		try container.encode(clips, forKey: .clips)
+		if samplePeak.isFinite {
+			try container.encode((samplePeak * 100).rounded() / 100, forKey: .samplePeak)
+		} else {
+			try container.encodeNil(forKey: .samplePeak)
+		}
+		try container.encode(warnings, forKey: .warnings)
+	}
 }
 
 /// Renders a project's audio offline.
@@ -114,11 +148,24 @@ public final class MixRenderer {
 			let lane = lanes[laneIndex].lane
 			let parameters = lanes[laneIndex].parameters
 
-			// Insert the source; a looping clip repeats it until the length is filled.
+			// Insert the source; a looping clip plays on from `sourceStart` to the end
+			// of its loop region, then repeats the region until the length is filled.
+			// Source times count from the audio track's own start in the file.
 			var inserted: Int64 = 0
-			let sourceStart = CMTime(seconds: placement.sourceStart, preferredTimescale: 1_000_000)
-			let availableFrames = max(1, Int64((placement.sourceAvailable * rate).rounded(.down)))
+			// Source times in frames at the render rate, rounded, so a start such as
+			// 0.29999… s lands on its sample instead of a microsecond early.
+			func frames(_ seconds: Double) -> CMTime {
+				CMTime(value: Int64((seconds * rate).rounded()), timescale: timescale)
+			}
+			var sourceStart = frames(placement.mediaStart + placement.sourceStart)
+			var availableFrames = max(1, Int64((placement.sourceAvailable * rate + 1e-6).rounded(.down)))
+			let loopStart = frames(placement.mediaStart + placement.loopStart)
+			let loopFrames = max(1, Int64((placement.loopLength * rate + 1e-6).rounded(.down)))
 			while inserted < placement.length {
+				if inserted > 0 {
+					sourceStart = loopStart
+					availableFrames = loopFrames
+				}
 				let segment = min(placement.length - inserted, availableFrames)
 				let range = CMTimeRange(start: sourceStart, duration: CMTime(value: segment, timescale: timescale))
 				do {

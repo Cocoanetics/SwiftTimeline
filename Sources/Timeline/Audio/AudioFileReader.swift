@@ -14,6 +14,8 @@ public final class AudioFileReader {
 	public let channelCount: Int
 	/// The file's length in frames.
 	public let frameCount: Int64
+	/// The file's channel layout, when it declares one.
+	public let channelLayout: AVAudioChannelLayout?
 
 	/// Opens a file for reading.
 	public init(url: URL, chunkFrames: Int = 65536) throws {
@@ -27,6 +29,7 @@ public final class AudioFileReader {
 		sampleRate = format.sampleRate
 		channelCount = Int(format.channelCount)
 		frameCount = file.length
+		channelLayout = file.fileFormat.channelLayout
 		guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunkFrames)) else {
 			throw TimelineError.unreadableAudio(url, underlying: "cannot allocate a read buffer")
 		}

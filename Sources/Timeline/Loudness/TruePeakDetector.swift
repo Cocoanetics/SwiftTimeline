@@ -33,8 +33,22 @@ public final class TruePeakDetector {
 		channelPeaks = Array(repeating: 0, count: channelCount)
 	}
 
-	/// The largest true peak over all channels (linear).
+	/// The largest true peak over all channels so far (linear), without the
+	/// interpolator's last few output points, which need samples that may follow.
 	public var peak: Float { channelPeaks.max() ?? 0 }
+
+	/// The largest true peak over all channels as if the signal ended here: the
+	/// interpolator's delayed tail is drained with silence, on copies, so the
+	/// detector can keep streaming afterwards.
+	public var finalPeak: Float {
+		var result = peak
+		for channelHistory in history {
+			var copy = channelHistory
+			let tail = Self.envelope([Float](repeating: 0, count: Self.taps), history: &copy)
+			result = max(result, tail.max() ?? 0)
+		}
+		return result
+	}
 
 	/// Feeds a chunk.
 	public func process(_ chunk: AudioChunk) {

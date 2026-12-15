@@ -34,6 +34,7 @@ struct MixCommand: AsyncParsableCommand {
 		let renderer = MixRenderer(project: project)
 		let plan = try await renderer.plan(sampleRate: sampleRate, channelCount: channels)
 		let url = URL(fileURLWithPath: output)
+		try AudioOutput.checkNotOverwriting(url, inputs: plan.placements.map(\.url) + [URL(fileURLWithPath: self.project)])
 		let metadata = AudioOutputFormat(url: url)?.carriesMetadata == true
 			? try OutputMetadata(project: project, duration: plan.duration)
 			: OutputMetadata()
@@ -130,6 +131,13 @@ struct MasterCommand: AsyncParsableCommand {
 	func run() async throws {
 		let inputURL = URL(fileURLWithPath: input)
 		let outputURL = URL(fileURLWithPath: output)
+		try AudioOutput.checkNotOverwriting(outputURL, inputs: [inputURL] + [project, cover].compactMap { $0.map(URL.init(fileURLWithPath:)) })
+		if AudioOutputFormat(url: outputURL) == .mp3 {
+			let channels = try AudioFileReader(url: inputURL).channelCount
+			guard channels <= 2 else {
+				throw TimelineError.unsupportedOutput("MP3 holds mono or stereo; downmix the \(channels)-channel input to stereo first")
+			}
+		}
 		var metadata = OutputMetadata()
 		if AudioOutputFormat(url: outputURL)?.carriesMetadata == true {
 			let duration = try AudioFileReader(url: inputURL).duration
@@ -187,6 +195,9 @@ struct ChaptersCommand: AsyncParsableCommand {
 
 	func run() async throws {
 		let project = try Project.load(contentsOf: URL(fileURLWithPath: project))
+		if let output {
+			try AudioOutput.checkNotOverwriting(URL(fileURLWithPath: output), inputs: [URL(fileURLWithPath: self.project)])
+		}
 		let plan = try await MixPlan.make(project: project)
 		let markers = ChapterMarkers.markers(for: project, duration: plan.duration)
 		switch format {
@@ -228,6 +239,9 @@ struct SubtitlesCommand: AsyncParsableCommand {
 
 	func run() async throws {
 		let project = try Project.load(contentsOf: URL(fileURLWithPath: project))
+		if let output {
+			try AudioOutput.checkNotOverwriting(URL(fileURLWithPath: output), inputs: [URL(fileURLWithPath: self.project)])
+		}
 		let plan = try await MixPlan.make(project: project)
 		let options = Subtitles.Options(maxCharacters: maxCharacters, includeSpeaker: speakers)
 		let cues = try Subtitles.cues(project: project, plan: plan, options: options)

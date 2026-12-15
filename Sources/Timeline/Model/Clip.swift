@@ -122,11 +122,12 @@ public struct Clip: Codable, Sendable, Equatable {
 		try container.encodeIfPresent(elevenLabs, forKey: .elevenLabs)
 	}
 
-	/// Whether this clip is narration: it carries spoken `text` or an ElevenLabs take.
+	/// Whether this clip is narration: it carries sound (audio, or a video's
+	/// soundtrack) with spoken `text`, or an ElevenLabs take.
 	///
 	/// Under `whole_speech`, narration is never cropped, split, faded or stretched.
 	public var isNarration: Bool {
-		guard kind == .audio else { return false }
+		guard kind.carriesAudio else { return false }
 		if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
 			return true
 		}

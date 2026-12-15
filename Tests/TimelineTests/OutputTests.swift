@@ -128,6 +128,23 @@ struct OutputTests {
 		#expect(abs(try await asset.load(.duration).seconds - 30) < 0.1)
 	}
 
+	@Test("An output that is the input — directly, by symlink or by hard link — is refused")
+	func aliasing() throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let input = try Signals.writeWAV(Signals.sine(level: -20, seconds: 0.1), to: directory.appendingPathComponent("in.wav"))
+		let symlink = directory.appendingPathComponent("link.wav")
+		let hardLink = directory.appendingPathComponent("hard.wav")
+		try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: input)
+		try FileManager.default.linkItem(at: input, to: hardLink)
+		for output in [input, symlink, hardLink, directory.appendingPathComponent("./in.wav")] {
+			#expect(throws: TimelineError.self) { try AudioOutput.checkNotOverwriting(output, inputs: [input]) }
+		}
+		try AudioOutput.checkNotOverwriting(directory.appendingPathComponent("new.wav"), inputs: [input])
+		let other = try Signals.writeWAV(Signals.sine(level: -20, seconds: 0.1), to: directory.appendingPathComponent("other.wav"))
+		try AudioOutput.checkNotOverwriting(other, inputs: [input])
+	}
+
 	@Test("Unknown extensions and MP3 without TimelineMP3 are refused")
 	func refused() {
 		#expect(throws: TimelineError.self) {

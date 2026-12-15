@@ -37,6 +37,24 @@ public enum Mastering {
 			self.release = release
 			self.downmixToMono = downmixToMono
 		}
+
+		/// Refuses targets that cannot be rendered: non-finite values (`nan`
+		/// would turn every sample into NaN or switch the limiter off) and values
+		/// outside the meaningful range.
+		public func validate() throws {
+			guard targetLoudness.isFinite, (-70...0).contains(targetLoudness) else {
+				throw TimelineError.invalidArgument("Target loudness must be between -70 and 0 LUFS, not \(targetLoudness)")
+			}
+			guard truePeakCeiling.isFinite, (-60...0).contains(truePeakCeiling) else {
+				throw TimelineError.invalidArgument("True-peak ceiling must be between -60 and 0 dBTP, not \(truePeakCeiling)")
+			}
+			guard lookahead.isFinite, (0.0005...0.1).contains(lookahead) else {
+				throw TimelineError.invalidArgument("Limiter look-ahead must be between 0.5 and 100 ms, not \(lookahead) s")
+			}
+			guard release.isFinite, (0.001...10).contains(release) else {
+				throw TimelineError.invalidArgument("Limiter release must be between 1 ms and 10 s, not \(release) s")
+			}
+		}
 	}
 
 	/// What mastering did.
@@ -74,19 +92,33 @@ public enum Mastering {
 		settings: Settings,
 		makeSink: (_ sampleRate: Double, _ channelCount: Int) throws -> any AudioSink
 	) async throws -> Report {
+		try settings.validate()
 		let reader = try AudioFileReader(url: url)
+		if settings.downmixToMono, reader.channelCount > 2 {
+			// Averaging would mix LFE and surrounds in at full level; a proper
+			// downmix needs the layout and coefficients, which aren't implemented.
+			throw TimelineError.invalidArgument("Cannot downmix \(reader.channelCount) channels to mono; give a mono or stereo input")
+		}
 		let channels = settings.downmixToMono ? 1 : reader.channelCount
-		let inputMeasurement = try measure(reader, downmix: settings.downmixToMono)
+		// Weights come from the input's layout; an unmeasurable layout fails here,
+		// before any output exists.
+		let weights = settings.downmixToMono
+			? [1.0]
+			: try LoudnessMeter.channelWeights(channelCount: reader.channelCount, layout: reader.channelLayout)
+		let inputMeasurement = try measure(reader, weights: weights, downmix: settings.downmixToMono)
 		guard inputMeasurement.integratedLoudness.isFinite else {
 			throw TimelineError.invalidArgument("\(url.lastPathComponent) is silent (no loudness above the −70 LUFS gate); nothing to master")
 		}
 		let gain = settings.targetLoudness - inputMeasurement.integratedLoudness
+		guard gain.isFinite, abs(gain) <= 120 else {
+			throw TimelineError.invalidArgument("A gain of \(gain) dB is out of range")
+		}
 		var ceiling = settings.truePeakCeiling
 		var passes = 0
 		while true {
 			passes += 1
 			let sink = try makeSink(reader.sampleRate, channels)
-			let (output, reduction) = try await limitPass(reader: reader, gain: gain, ceiling: ceiling, settings: settings, sink: sink)
+			let (output, reduction) = try await limitPass(reader: reader, weights: weights, gain: gain, ceiling: ceiling, settings: settings, sink: sink)
 			let overshoot = output.truePeak - settings.truePeakCeiling
 			if overshoot <= 0.02 || passes == 4 {
 				return Report(
@@ -102,9 +134,9 @@ public enum Mastering {
 		}
 	}
 
-	private static func measure(_ reader: AudioFileReader, downmix: Bool) throws -> LoudnessMeasurement {
+	private static func measure(_ reader: AudioFileReader, weights: [Double], downmix: Bool) throws -> LoudnessMeasurement {
 		reader.rewind()
-		let meter = LoudnessMeter(sampleRate: reader.sampleRate, channelCount: downmix ? 1 : reader.channelCount)
+		let meter = LoudnessMeter(sampleRate: reader.sampleRate, channelWeights: weights)
 		while let chunk = try reader.read() {
 			meter.process(downmix ? mono(chunk) : chunk)
 		}
@@ -129,6 +161,7 @@ public enum Mastering {
 
 	private static func limitPass(
 		reader: AudioFileReader,
+		weights: [Double],
 		gain: Double,
 		ceiling: Double,
 		settings: Settings,
@@ -144,7 +177,7 @@ public enum Mastering {
 			lookahead: settings.lookahead,
 			release: settings.release
 		)
-		let meter = LoudnessMeter(sampleRate: reader.sampleRate, channelCount: channels)
+		let meter = LoudnessMeter(sampleRate: reader.sampleRate, channelWeights: weights)
 		func emit(_ chunk: AudioChunk) throws {
 			guard chunk.frameCount > 0 else { return }
 			meter.process(chunk)

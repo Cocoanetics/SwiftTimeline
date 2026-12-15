@@ -45,8 +45,11 @@ struct ChaptersAndSubtitlesTests {
 				url: URL(fileURLWithPath: "/a.wav"),
 				timelineStart: Int64(start * 48000),
 				length: Int64(length * 48000),
+				mediaStart: 0,
 				sourceStart: sourceStart,
 				sourceAvailable: length,
+				loopStart: sourceStart,
+				loopLength: length,
 				gain: 1,
 				fadeIn: 0,
 				fadeOut: 0,
@@ -89,6 +92,32 @@ struct ChaptersAndSubtitlesTests {
 		#expect(abs(cues[0].start - 5) < 1e-9)
 		#expect(abs(cues[0].end - 5.9) < 1e-9)
 		#expect(abs(cues[1].start - 7) < 1e-9)
+	}
+
+	@Test("Aligned words cut by the in-point never become cues before the clip")
+	func alignedInPoint() throws {
+		// "Cut" at 0–0.3 s of the take, then "Kept words." from 5.2 s; the clip plays from in=5.
+		var characters: [String] = []
+		var starts: [Double] = []
+		var ends: [Double] = []
+		func add(_ text: String, at time: Double) {
+			for (index, character) in text.enumerated() {
+				characters.append(String(character))
+				starts.append(time + Double(index) * 0.1)
+				ends.append(time + Double(index) * 0.1 + 0.1)
+			}
+		}
+		add("Cut", at: 0)
+		add(" ", at: 0.3)
+		add("Kept words.", at: 5.2)
+		let alignment = Alignment(characters: characters, characterStartTimes: starts, characterEndTimes: ends)
+		let project = Project(tracks: [Track(name: "Host", clips: [
+			Clip(file: "a.wav", start: 10, text: "Cut Kept words.", sourceStart: 5, alignment: .inline(alignment))
+		])])
+		let cues = try Subtitles.cues(project: project, plan: plan(start: 10, length: 3, sourceStart: 5))
+		#expect(cues.map(\.text) == ["Kept words."])
+		#expect(cues.allSatisfy { $0.start >= 10 })
+		#expect(abs(cues[0].start - 10.2) < 1e-9)
 	}
 
 	@Test("SRT and WebVTT text")

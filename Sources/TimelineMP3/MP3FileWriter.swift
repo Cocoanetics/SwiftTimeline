@@ -50,6 +50,11 @@ public final class MP3FileWriter: AudioSink {
 
 	/// Creates the file, writes the ID3 tag and prepares the encoder.
 	public init(url: URL, sampleRate: Double, channelCount: Int, preset: Preset = .store, metadata: OutputMetadata = OutputMetadata()) throws {
+		// MP3 carries one or two channels. Dropping the rest would lose centre
+		// dialogue and surrounds, so refuse before anything is written.
+		guard (1...2).contains(channelCount) else {
+			throw TimelineError.unsupportedOutput("MP3 holds mono or stereo; downmix the \(channelCount)-channel input to stereo first")
+		}
 		lame = try LAMELibrary()
 		self.url = url
 		inputChannels = channelCount

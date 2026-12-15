@@ -16,10 +16,17 @@ public struct MixPlan: Sendable {
 		public var timelineStart: Int64
 		/// Length on the timeline in frames.
 		public var length: Int64
-		/// Seconds into the source where playback starts.
+		/// Where the source's audio track starts in the file's own time (a MOV's
+		/// sound may begin after zero). The other source times count from here.
+		public var mediaStart: Double
+		/// Seconds into the audio where playback starts.
 		public var sourceStart: Double
-		/// Seconds of source media available from `sourceStart` (looped clips repeat it).
+		/// Seconds of audio played from `sourceStart` before a loop repeats (or the end).
 		public var sourceAvailable: Double
+		/// Where a looped clip's repeats start, in seconds into the audio (its `in`).
+		public var loopStart: Double
+		/// Length of the region a looped clip repeats.
+		public var loopLength: Double
 		/// Clip gain (linear).
 		public var gain: Double
 		/// Fade-in and fade-out in seconds (zero for protected narration).
@@ -76,29 +83,31 @@ public struct MixPlan: Sendable {
 		}
 		var placements: [Placement] = []
 		var warnings: [String] = []
-		var durations: [URL: Double] = [:]
+		var sourceRanges: [URL: (start: Double, duration: Double)] = [:]
 		let wholeSpeech = project.wholeSpeech
 
 		for (trackIndex, track) in project.tracks.enumerated() where track.kind.carriesAudio {
 			for (clipIndex, clip) in track.clips.enumerated() where clip.kind.carriesAudio {
 				let label = "track \"\(track.name)\" clip \(clipIndex)"
 				let url = try await resolver.resolve(clip: clip, clipIndex: clipIndex, track: track, project: project)
+				let mediaStart: Double
 				let sourceDuration: Double
-				if let known = durations[url] {
-					sourceDuration = known
+				if let known = sourceRanges[url] {
+					(mediaStart, sourceDuration) = known
 				} else {
 					let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
 					let audioTracks = try await asset.loadTracks(withMediaType: .audio)
 					guard let audioTrack = audioTracks.first else {
 						if clip.kind == .video {
-							durations[url] = 0
+							sourceRanges[url] = (0, 0)
 							continue
 						}
 						throw TimelineError.noAudio(url)
 					}
 					let range = try await audioTrack.load(.timeRange)
+					mediaStart = range.start.isNumeric ? range.start.seconds : 0
 					sourceDuration = range.duration.seconds
-					durations[url] = sourceDuration
+					sourceRanges[url] = (mediaStart, sourceDuration)
 				}
 				guard sourceDuration > 0 else { continue }
 
@@ -107,6 +116,8 @@ public struct MixPlan: Sendable {
 				var start = track.offset + clip.start
 				var length: Double
 				var loops = false
+				var loopStart = sourceStart
+				var loopLength = sourceDuration - sourceStart
 				if protected {
 					if sourceStart > 0 {
 						warnings.append("\(label): narration kept whole (whole_speech), ignoring in=\(format(sourceStart))")
@@ -136,12 +147,21 @@ public struct MixPlan: Sendable {
 						warnings.append("\(label): duration \(format(length)) s is longer than the media (\(format(available)) s); shortened")
 						length = available
 					}
+					loopStart = sourceStart
+					loopLength = available
 					if start < 0 {
-						// Trim the part before zero.
-						sourceStart -= start
-						length += start
+						// Trim the part before zero. A looped clip keeps its loop region:
+						// it enters the loop at the matching phase and repeats from `in`.
+						let trimmed = -start
+						length -= trimmed
 						start = 0
 						guard length > 0 else { continue }
+						if loops {
+							sourceStart = loopStart + trimmed.truncatingRemainder(dividingBy: loopLength)
+							loops = length > loopStart + loopLength - sourceStart
+						} else {
+							sourceStart += trimmed
+						}
 					}
 				}
 
@@ -161,8 +181,11 @@ public struct MixPlan: Sendable {
 					url: url,
 					timelineStart: startFrame,
 					length: lengthFrames,
+					mediaStart: mediaStart,
 					sourceStart: sourceStart,
-					sourceAvailable: sourceDuration - sourceStart,
+					sourceAvailable: loops ? loopStart + loopLength - sourceStart : sourceDuration - sourceStart,
+					loopStart: loopStart,
+					loopLength: loopLength,
 					gain: clip.volume.linear,
 					fadeIn: fadeIn,
 					fadeOut: fadeOut,
