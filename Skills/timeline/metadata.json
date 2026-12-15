@@ -1,0 +1,5 @@
+{
+  "name": "timeline",
+  "description": "Mix ClawdCast timelines, master to a loudness target with a true-peak limiter, measure EBU R128 loudness, and export M4A/MP3 with chapters, cover and subtitles with the timeline CLI.",
+  "author": "Oliver Drobnik"
+}

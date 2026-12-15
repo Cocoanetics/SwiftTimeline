@@ -1,0 +1,19 @@
+# swiftformat configuration for SwiftTimeline. Run locally; CI enforces SwiftLint
+# only (see .swiftlint.yml + .github/workflows/swiftlint.yml).
+#
+# Run:
+#   swiftformat .
+
+--swiftversion 6.2
+--indent tab
+--indentcase false
+--tabwidth unspecified
+--patternlet inline
+
+# trailingCommas / wrapMultilineStatementBraces conflict with SwiftLint;
+# redundantReturn can break generic inference; the wrap*Bodies and
+# numberFormatting rules would fight the compact DSP style (hand-written
+# coefficients, one-line loop bodies).
+--disable trailingCommas,wrapMultilineStatementBraces,redundantReturn,wrapLoopBodies,wrapFunctionBodies,wrapPropertyBodies,numberFormatting
+
+--exclude .build
