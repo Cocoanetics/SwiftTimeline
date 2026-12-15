@@ -61,3 +61,12 @@ cyclomatic_complexity:
 function_parameter_count:
   warning: 12
   error: 20
+
+# "master" is the audio term here — the master bus, mastering — and it is fixed
+# by ClawdCast's `project.json` (`master.volume`) and by the `timeline master`
+# command. The other default terms stay checked.
+inclusive_language:
+  override_terms:
+    - whitelist
+    - blacklist
+    - slave

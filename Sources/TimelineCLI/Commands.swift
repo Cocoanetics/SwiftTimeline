@@ -45,7 +45,8 @@ struct MixCommand: AsyncParsableCommand {
 			for warning in report.warnings {
 				warn(warning)
 			}
-			print("\(url.lastPathComponent): \(report.clips) clips, \(String(format: "%.3f", report.duration)) s, \(Int(report.sampleRate)) Hz, \(report.channels) ch, peak \(formatted(report.samplePeak, "dBFS"))")
+			let format = "\(Int(report.sampleRate)) Hz, \(report.channels) ch"
+			print("\(url.lastPathComponent): \(report.clips) clips, \(String(format: "%.3f", report.duration)) s, \(format), peak \(formatted(report.samplePeak, "dBFS"))")
 			if report.samplePeak > 0 {
 				warn("the mix peaks above 0 dBFS; fixed-point output clips. Lower master.volume or master it.")
 			}
@@ -190,7 +191,7 @@ struct ChaptersCommand: AsyncParsableCommand {
 		let markers = ChapterMarkers.markers(for: project, duration: plan.duration)
 		switch format {
 		case .json:
-			try emit(String(decoding: ChapterMarkers.podcastJSON(markers), as: UTF8.self) + "\n", to: output)
+			try emit((String(bytes: ChapterMarkers.podcastJSON(markers), encoding: .utf8) ?? "") + "\n", to: output)
 		case .txt:
 			try emit(ChapterMarkers.plainText(markers), to: output)
 		case .ffmetadata:

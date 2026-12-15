@@ -20,7 +20,7 @@ struct MP3Tests {
 		var result: [(String, [UInt8])] = []
 		var offset = 10
 		while offset + 10 <= tag.count {
-			let id = String(decoding: tag[offset..<offset + 4], as: UTF8.self)
+			let id = String(bytes: tag[offset..<offset + 4], encoding: .utf8) ?? ""
 			let size = Int(tag[offset + 4]) << 24 | Int(tag[offset + 5]) << 16 | Int(tag[offset + 6]) << 8 | Int(tag[offset + 7])
 			result.append((id, Array(tag[offset + 10..<offset + 10 + size])))
 			offset += 10 + size
@@ -50,9 +50,9 @@ struct MP3Tests {
 		let chapter = found[6].body
 		#expect(Array(chapter.prefix(5)) == Array("chp1".utf8) + [0])
 		#expect(Array(chapter[5..<13]) == [0, 0, 0x05, 0xDC, 0, 0, 0x0B, 0xB8])
-		#expect(String(decoding: chapter[21..<25], as: UTF8.self) == "TIT2")
+		#expect(String(bytes: chapter[21..<25], encoding: .utf8) == "TIT2")
 		let intro = found[5].body
-		#expect(String(decoding: intro, as: UTF8.self).contains("WXXX"))
+		#expect(String(bytes: intro, encoding: .isoLatin1)?.contains("WXXX") == true)
 	}
 
 	@Test("Syncsafe sizes use seven bits per byte")

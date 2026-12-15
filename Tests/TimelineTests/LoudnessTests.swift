@@ -118,7 +118,7 @@ struct LoudnessTests {
 	@Test("JSON writes silence as null")
 	func jsonSilence() throws {
 		let result = LoudnessMeter.measure(Signals.silence(seconds: 1), sampleRate: 48000)
-		let json = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+		let json = String(bytes: try JSONEncoder().encode(result), encoding: .utf8) ?? ""
 		#expect(json.contains("\"integrated_lufs\":null"))
 	}
 }

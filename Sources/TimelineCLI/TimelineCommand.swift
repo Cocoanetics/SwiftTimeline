@@ -61,7 +61,7 @@ func printJSON(_ value: some Encodable) throws {
 	let encoder = JSONEncoder()
 	encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
 	let data = try encoder.encode(value)
-	print(String(decoding: data, as: UTF8.self))
+	print(String(bytes: data, encoding: .utf8) ?? "")
 }
 
 /// Writes text to a file, or to standard output when no path is given.
