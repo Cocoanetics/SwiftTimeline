@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- `Timeline` library: ClawdCast `project.json` model (read as is) with optional extensions, and a JSON Schema in `Schema/project.schema.json`.
+- Offline, deterministic mix renderer on `AVMutableComposition` + `AVAudioMix`: per-track gain, `level_db`, pan, reverb send and offset; clip gain, fades, source in-point and looping; narration kept whole under `whole_speech`.
+- EBU R128 / ITU-R BS.1770-4 meter: integrated loudness, loudness range, 4× oversampled true peak, sample peak.
+- Two-pass mastering: one gain to a loudness target, then a look-ahead true-peak limiter.
+- Output formats: WAV and AIFF (16/24-bit, 32-bit float WAV), Apple Lossless (CAF), FLAC, AAC `.m4a` with chapters, cover and tags.
+- `TimelineMP3`: MP3 through LAME, loaded at run time, with an ID3v2.3 tag carrying chapters (`CHAP`/`CTOC`), cover and tags. Presets: store (192 kbps CBR stereo) and web (96 kbps CBR mono).
+- Chapter export (Podcasting 2.0 JSON, plain text, FFmetadata) and subtitles (SRT, WebVTT) from clip text and alignment.
+- `timeline` CLI: `mix`, `measure`, `master`, `chapters`, `subtitles`.
+- Agent skill in `Skills/timeline/SKILL.md`.
