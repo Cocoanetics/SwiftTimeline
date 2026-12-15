@@ -1,0 +1,52 @@
+{
+  "master": {
+    "volume": 1.0
+  },
+  "policy": {
+    "whole_speech": true,
+    "alignment_audio_edits": false,
+    "silence_removal": false,
+    "time_stretch": false
+  },
+  "tracks": [
+    {
+      "name": "Speakers",
+      "type": "speaker_metadata",
+      "clips": [
+        { "file": "avatars/host.png", "start": 0, "text": "Host" },
+        { "file": "avatars/guest.png", "start": 0, "text": "Guest" }
+      ]
+    },
+    {
+      "name": "Host",
+      "volume": 1.0,
+      "pan": -0.2,
+      "reverb": 0.0,
+      "offset": 0.5,
+      "clips": [
+        { "file": "audio/host_001.wav", "start": 0.0, "duration": 2.0, "volume": 1.0, "text": "Welcome to the show. Today we talk about timelines." },
+        { "file": "audio/host_002.wav", "start": 5.0, "duration": 1.5, "volume": 0.9, "text": "That's it for today." }
+      ]
+    },
+    {
+      "name": "Guest",
+      "volume": 0.95,
+      "pan": 0.2,
+      "reverb": 0.1,
+      "offset": 0.5,
+      "clips": [
+        { "file": "audio/guest_001.wav", "start": 2.6, "duration": 2.2, "volume": 1.0, "text": "Thanks for having me!" }
+      ]
+    },
+    {
+      "name": "Music",
+      "volume": 0.3,
+      "pan": 0,
+      "reverb": 0,
+      "offset": 0,
+      "clips": [
+        { "file": "audio/theme.wav", "start": 0, "duration": 8.0, "volume": 1.0 }
+      ]
+    }
+  ]
+}
