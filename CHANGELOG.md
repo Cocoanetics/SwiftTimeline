@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 - The `.m4a` writer and the movie writer share the PCM-to-`CMSampleBuffer` code.
 
+### Fixed
+- Renders no longer hang when many run at once (such as `swift test` in parallel). AVFoundation's blocking reads, the sink writes and the `.m4a` writer's waits held threads of Swift's cooperative pool; with one blocked read per core, AVFoundation could not deliver and every render waited forever. The mix, mastering and the video render now do that work on a dispatch queue of their own.
+
 ## [1.0.0] - 2026-12-15
 
 ### Added

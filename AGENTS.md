@@ -6,7 +6,7 @@
 - **Determinism**: the mix and the PCM writers must give byte-identical output for the same inputs. No timestamps, unseeded randomness or encoder strings in WAV/AIFF.
 - **General AV model**: track and clip kinds include `video`, `image` and `title`, drawn by the video render (`VideoRenderer`). Don't add API that assumes every clip is audio.
 - **Dependencies**: no hard non-Apple dependencies apart from swift-argument-parser (CLI only). LAME is `dlopen`ed by `TimelineMP3`. SwiftElevenLabs integration goes in its own optional target.
-- **Concurrency**: prefer `async`/`await`. AVFoundation objects stay inside one task; don't send them across isolation boundaries.
+- **Concurrency**: prefer `async`/`await`. AVFoundation objects stay inside one task; don't send them across isolation boundaries. Calls that block their thread (`copyNextSampleBuffer()`, waits for `isReadyForMoreMediaData`, `AudioSink.write`) run through `BlockingWork`, never on a thread of Swift's cooperative pool: with one blocked per core, AVFoundation cannot deliver and every render hangs.
 - **Unit Testing**: use Swift Testing only. Tests generate their own signals; don't commit binary audio fixtures.
 
 ## Testing
