@@ -69,7 +69,10 @@ public struct MixReport: Codable, Sendable, Equatable {
 /// summed, and the master gain is applied.
 ///
 /// The render is offline and deterministic: the same project and media produce
-/// the same samples (and, through ``PCMFileWriter``, the same bytes).
+/// the same samples (and, through ``PCMFileWriter``, the same bytes). Reading
+/// blocks its thread, so the reading and the sink's writes run on a dispatch
+/// queue of the render's own, never on a thread of Swift's cooperative pool:
+/// any number of renders can run at once.
 public final class MixRenderer {
 	public let project: Project
 	public let resolver: any ClipSourceResolver
@@ -109,11 +112,6 @@ public final class MixRenderer {
 	///
 	/// - Parameter levels: records each track's level while it renders (for the video's volume bars).
 	public func render(plan: MixPlan, to sink: any AudioSink, levels: TrackLevelRecorder? = nil) async throws -> MixReport {
-		let rate = plan.sampleRate
-		let timescale = CMTimeScale(rate.rounded())
-		let channels = plan.channelCount
-		let composition = AVMutableComposition()
-
 		// Source tracks, loaded once per file. The assets are kept alive for the
 		// whole render: a track only holds its asset weakly.
 		var assets: [AVURLAsset] = []
@@ -127,6 +125,32 @@ public final class MixRenderer {
 			sources[url] = track
 		}
 		defer { withExtendedLifetime(assets) {} }
+
+		// Reading blocks until AVFoundation delivers, and the sink's writes may block
+		// too: they run on a queue of the render's own (``BlockingWork``).
+		let peak = try await BlockingWork.run("mix") { [sources] _ in
+			try self.mixDown(plan, sources: sources, into: sink, levels: levels)
+		}
+		try await sink.finish()
+
+		return MixReport(
+			duration: plan.duration,
+			sampleRate: plan.sampleRate,
+			channels: plan.channelCount,
+			clips: plan.placements.count,
+			samplePeak: peak > 0 ? 20 * log10(Double(peak)) : -.infinity,
+			warnings: plan.warnings
+		)
+	}
+
+	/// Builds the composition, reads its tracks and writes their sum to `sink`
+	/// block by block; returns the mix's sample peak. It blocks its thread while
+	/// it reads, so ``render(plan:to:levels:)`` runs it off the cooperative pool.
+	private func mixDown(_ plan: MixPlan, sources: [URL: AVAssetTrack], into sink: any AudioSink, levels: TrackLevelRecorder?) throws -> Float {
+		let rate = plan.sampleRate
+		let timescale = CMTimeScale(rate.rounded())
+		let channels = plan.channelCount
+		let composition = AVMutableComposition()
 
 		// Lanes per timeline track, plus their volume automation.
 		var lanesByTrack: [Int: [(lane: AVMutableCompositionTrack, end: Int64, parameters: AVMutableAudioMixInputParameters)]] = [:]
@@ -278,16 +302,7 @@ public final class MixRenderer {
 		if !trackStreams.isEmpty, reader.status == .reading {
 			reader.cancelReading()
 		}
-		try await sink.finish()
-
-		return MixReport(
-			duration: plan.duration,
-			sampleRate: rate,
-			channels: channels,
-			clips: plan.placements.count,
-			samplePeak: peak > 0 ? 20 * log10(Double(peak)) : -.infinity,
-			warnings: plan.warnings
-		)
+		return peak
 	}
 }
 

@@ -119,7 +119,11 @@ public enum Mastering {
 		let weights = settings.downmixToMono
 			? [1.0]
 			: try LoudnessMeter.channelWeights(channelCount: reader.channelCount, layout: reader.channelLayout)
-		let inputMeasurement = try measure(reader, weights: weights, downmix: settings.downmixToMono)
+		// The passes read the whole file, and the sink's writes may block (an `.m4a`
+		// sink waits for its encoder): they run on a queue of their own (``BlockingWork``).
+		let inputMeasurement = try await BlockingWork.run("master") { _ in
+			try Self.measure(reader, weights: weights, downmix: settings.downmixToMono)
+		}
 		guard inputMeasurement.integratedLoudness.isFinite else {
 			return nil
 		}
@@ -132,7 +136,10 @@ public enum Mastering {
 		while true {
 			passes += 1
 			let sink = try makeSink(reader.sampleRate, channels)
-			let (output, reduction) = try await limitPass(reader: reader, weights: weights, gain: gain, ceiling: ceiling, settings: settings, sink: sink)
+			let (output, reduction) = try await BlockingWork.run("master") { [ceiling] _ in
+				try Self.limitPass(reader: reader, weights: weights, gain: gain, ceiling: ceiling, settings: settings, sink: sink)
+			}
+			try await sink.finish()
 			let overshoot = output.truePeak - settings.truePeakCeiling
 			if overshoot <= 0.02 || passes == 4 {
 				return Report(
@@ -173,6 +180,8 @@ public enum Mastering {
 		return AudioChunk(channels: [sum])
 	}
 
+	/// Writes the gained and limited input to `sink`, measuring what it writes.
+	/// The caller finishes the sink.
 	private static func limitPass(
 		reader: AudioFileReader,
 		weights: [Double],
@@ -180,7 +189,7 @@ public enum Mastering {
 		ceiling: Double,
 		settings: Settings,
 		sink: any AudioSink
-	) async throws -> (LoudnessMeasurement, Double) {
+	) throws -> (LoudnessMeasurement, Double) {
 		reader.rewind()
 		let factor = Float(pow(10, gain / 20))
 		let channels = settings.downmixToMono ? 1 : reader.channelCount
@@ -207,7 +216,6 @@ public enum Mastering {
 			try emit(limiter.process(chunk))
 		}
 		try emit(limiter.flush())
-		try await sink.finish()
 		return (meter.result(), limiter.maximumGainReduction)
 	}
 }
