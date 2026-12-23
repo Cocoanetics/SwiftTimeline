@@ -94,6 +94,33 @@ struct ChaptersAndSubtitlesTests {
 		#expect(abs(cues[1].start - 7) < 1e-9)
 	}
 
+	@Test("A generated ElevenLabs take's timing sidecar times its cues")
+	func generatedAlignmentSidecar() throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let clip = Clip(file: "audio/host.mp3", start: 5, text: "Hi there. Bye", elevenLabs: ElevenLabsSource(voiceID: "voice"))
+		#expect(clip.alignmentSidecarPath == "audio/host.mp3.alignment.json")
+		#expect(Clip(file: "audio/host.mp3", start: 0, text: "Hi").alignmentSidecarPath == nil)
+		var project = Project(tracks: [Track(name: "Host", clips: [clip])])
+		project.baseURL = directory
+
+		// Without the sidecar the text is shared out by length.
+		#expect(try Subtitles.cues(project: project, plan: plan(start: 5, length: 3)).count == 1)
+
+		let characters = Array("Hi there. Bye").map(String.init)
+		let starts = characters.indices.map { $0 < 10 ? Double($0) * 0.1 : 2 + Double($0 - 10) * 0.1 }
+		let alignment = Alignment(characters: characters, characterStartTimes: starts, characterEndTimes: starts.map { $0 + 0.1 })
+		let encoder = JSONEncoder()
+		let json = try JSONSerialization.jsonObject(with: encoder.encode(alignment))
+		let sidecar = directory.appendingPathComponent("audio/host.mp3.alignment.json")
+		try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
+		try JSONSerialization.data(withJSONObject: ["alignment": json]).write(to: sidecar)
+
+		let cues = try Subtitles.cues(project: project, plan: plan(start: 5, length: 3))
+		#expect(cues.map(\.text) == ["Hi there.", "Bye"])
+		#expect(abs(cues[1].start - 7) < 1e-9)
+	}
+
 	@Test("Aligned words cut by the in-point never become cues before the clip")
 	func alignedInPoint() throws {
 		// "Cut" at 0–0.3 s of the take, then "Kept words." from 5.2 s; the clip plays from in=5.

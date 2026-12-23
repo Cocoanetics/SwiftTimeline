@@ -40,6 +40,12 @@ jobs:
       # a byte-identical deterministic mix, and every output format.
       - name: Test (macOS)
         run: swift test -v --skip-build --no-parallel
+      # TimelineElevenLabs compiles against SwiftElevenLabs only with the trait;
+      # its tests answer from a stub URLProtocol, so no request leaves the runner.
+      - name: Build & test the ElevenLabs trait (macOS)
+        run: |
+          swift build --build-tests --traits ElevenLabs
+          swift test --skip-build --no-parallel --traits ElevenLabs --filter TimelineElevenLabsTests
       - name: Build & smoke-test the CLI (macOS)
         run: |
           swift build -c release --product timeline

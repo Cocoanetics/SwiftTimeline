@@ -26,7 +26,7 @@ public enum TimelineError: Error, LocalizedError, Equatable {
 		case .missingFile(let track, let clip):
 			return "Track \"\(track)\" clip \(clip): no `file` to render"
 		case .unresolvedElevenLabsTake(let track, let clip):
-			return "Track \"\(track)\" clip \(clip): the ElevenLabs take has not been generated yet (no `file` on disk); generate it first"
+			return "Track \"\(track)\" clip \(clip): the ElevenLabs take has not been generated yet (no `file` on disk); generate it first, e.g. with `timeline mix --generate`"
 		case .noAudio(let url):
 			return "No audio track in \(url.path)"
 		case .unreadableAudio(let url, let underlying):

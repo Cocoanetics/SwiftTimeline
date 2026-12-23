@@ -26,12 +26,15 @@ struct MixCommand: AsyncParsableCommand {
 
 	@OptionGroup var encoding: EncodingOptions
 
+	@Flag(name: .long, help: "Generate missing ElevenLabs takes first (needs ELEVENLABS_API_KEY; existing takes are kept).")
+	var generate = false
+
 	@Flag(name: .long, help: "Print the render report as JSON.")
 	var json = false
 
 	func run() async throws {
 		let project = try Project.load(contentsOf: URL(fileURLWithPath: project))
-		let renderer = MixRenderer(project: project)
+		let renderer = MixRenderer(project: project, resolver: try generate ? ElevenLabsGeneration.resolver() : FileClipSourceResolver())
 		let plan = try await renderer.plan(sampleRate: sampleRate, channelCount: channels)
 		let url = URL(fileURLWithPath: output)
 		try AudioOutput.checkNotOverwriting(url, inputs: plan.placements.map(\.url) + [URL(fileURLWithPath: self.project)])
