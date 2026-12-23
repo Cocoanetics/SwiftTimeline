@@ -41,6 +41,18 @@ final class SceneCompositor: NSObject, AVVideoCompositing, Sendable {
 
 	func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
+	/// The colour space a buffer is tagged with: Rec. 709, as the video composition asks.
+	///
+	/// Core Graphics converts the sRGB drawing and the clips' pictures into it. Drawing
+	/// sRGB values into a buffer tagged Rec. 709 would brighten the midtones instead.
+	private static func colorSpace(of buffer: CVPixelBuffer) -> CGColorSpace {
+		guard let attachments = CVBufferCopyAttachments(buffer, .shouldPropagate),
+		      let space = CVImageBufferCreateColorSpaceFromAttachments(attachments)?.takeRetainedValue() else {
+			return Drawing.colorSpace
+		}
+		return space
+	}
+
 	func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
 		guard let instruction = request.videoCompositionInstruction as? SceneInstruction else {
 			request.finish(with: TimelineError.readFailed(underlying: "the video composition has an instruction the compositor does not know"))
@@ -60,7 +72,7 @@ final class SceneCompositor: NSObject, AVVideoCompositing, Sendable {
 			height: height,
 			bitsPerComponent: 8,
 			bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-			space: Drawing.colorSpace,
+			space: Self.colorSpace(of: buffer),
 			bitmapInfo: Drawing.bitmapInfo
 		) else {
 			CVPixelBufferUnlockBaseAddress(buffer, [])

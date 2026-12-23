@@ -4,8 +4,8 @@ import Foundation
 import ImageIO
 
 /// Core Graphics helpers for the video frames: one bitmap format (8-bit BGRA,
-/// premultiplied, sRGB) for the frames and everything pre-rendered into them, so
-/// drawing a frame copies pixels without converting them.
+/// premultiplied, sRGB) for everything pre-rendered into them. A movie's frames
+/// are Rec. 709; ``SceneCompositor`` has Core Graphics convert as it draws.
 enum Drawing {
 	static let colorSpace: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 	static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue

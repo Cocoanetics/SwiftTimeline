@@ -124,8 +124,18 @@ struct VideoTests {
 		return Pixels(image)
 	}
 
-	/// A silent H.264 movie of one colour, 64×36 at 10 fps.
-	private func writeMovie(to url: URL, seconds: Int, red: UInt8, green: UInt8, blue: UInt8) async throws {
+	/// A silent H.264 movie of one colour, 64×36 at 10 fps, tagged Rec. 709.
+	///
+	/// `transferFunction` says what the colour's bytes mean: sRGB values, which the
+	/// encoder converts, or the Rec. 709 values a camera stores.
+	private func writeMovie(
+		to url: URL,
+		seconds: Int,
+		red: UInt8,
+		green: UInt8,
+		blue: UInt8,
+		transferFunction: CFString = kCVImageBufferTransferFunction_sRGB
+	) async throws {
 		let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
 		let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
 			AVVideoCodecKey: AVVideoCodecType.h264,
@@ -153,6 +163,8 @@ struct VideoTests {
 			var created: CVPixelBuffer?
 			CVPixelBufferPoolCreatePixelBuffer(nil, try #require(adaptor.pixelBufferPool), &created)
 			let buffer = try #require(created)
+			CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+			CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, transferFunction, .shouldPropagate)
 			CVPixelBufferLockBaseAddress(buffer, [])
 			let base = try #require(CVPixelBufferGetBaseAddress(buffer)).assumingMemoryBound(to: UInt8.self)
 			let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
@@ -444,6 +456,7 @@ struct VideoTests {
 		#expect(decoded.difference(from: drawn) < 3)
 		let hostBar = decoded.rgb(barPoint(cards[0], at: 0.5))
 		let guestBar = decoded.rgb(barPoint(cards[1], at: 0.5))
+		#expect(close(hostBar, hostColor, within: 6))
 		#expect(distance(hostBar, hostColor) < distance(hostBar, dimmed(hostColor)))
 		#expect(distance(guestBar, dimmed(guestColor)) < distance(guestBar, guestColor))
 	}
@@ -472,5 +485,43 @@ struct VideoTests {
 		#expect(close(before.rgb(80, 90), background, within: 6))
 		#expect(close(during.rgb(80, 90), [0, 200, 0], within: 12))
 		#expect(close(during.rgb(240, 90), background, within: 6))
+	}
+
+	@Test("A Rec. 709 camera picture keeps its look, and a drawn colour matches it", arguments: [
+		[0, 200, 0], [128, 128, 128], [200, 0, 0], [47, 125, 246], [40, 40, 40], [255, 255, 255]
+	] as [[UInt8]])
+	func cameraColours(stored: [UInt8]) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let camera = directory.appendingPathComponent("camera.mov")
+		try await writeMovie(
+			to: camera,
+			seconds: 1,
+			red: stored[0],
+			green: stored[1],
+			blue: stored[2],
+			transferFunction: kCVImageBufferTransferFunction_ITU_R_709_2
+		)
+		// What a player shows of the source, as sRGB. The rest of the frame is drawn in that colour.
+		let look = try await frame(of: camera, at: 0.5).rgb(32, 18)
+		let drawn = RGBAColor(red: Double(look[0]) / 255, green: Double(look[1]) / 255, blue: Double(look[2]) / 255)
+		let project = Project(
+			tracks: [Track(name: "Camera", kind: .video, clips: [
+				Clip(kind: .video, file: "camera.mov", start: 0, rect: FrameRect(x: 0, y: 0, width: 0.5, height: 1))
+			])],
+			baseURL: directory
+		)
+		let url = directory.appendingPathComponent("out.mp4")
+		_ = try await VideoRenderer(project: project, plan: try await MixPlan.make(project: project), levels: TrackLevels(interval: 0.01))
+			.render(to: url, soundtrack: nil, format: VideoFormat(width: 320, height: 180, fps: 10, background: drawn))
+		for movie in [camera, url] {
+			let track = try #require(try await AVURLAsset(url: movie).loadTracks(withMediaType: .video).first)
+			let description = try #require(try await track.load(.formatDescriptions).first)
+			let transfer = CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_TransferFunction)
+			#expect(transfer as? String == kCMFormatDescriptionTransferFunction_ITU_R_709_2 as String)
+		}
+		let rendered = try await frame(of: url, at: 0.5)
+		#expect(close(rendered.rgb(80, 90), look, within: 4))
+		#expect(close(rendered.rgb(240, 90), look, within: 4))
 	}
 }
