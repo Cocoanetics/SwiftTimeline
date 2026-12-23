@@ -49,7 +49,8 @@ jobs:
           say -o smoke/audio/voice.aiff "Hello from the timeline smoke test." || \
             afconvert -f AIFF -d BEI16 /System/Library/Sounds/Ping.aiff smoke/audio/voice.aiff
           printf '%s\n' '{"master":{"volume":1.0},"policy":{"whole_speech":true},' \
-            '"tracks":[{"name":"Host","volume":1.0,"pan":0,"reverb":0.1,"offset":0.5,' \
+            '"tracks":[{"name":"Speakers","type":"speaker_metadata","clips":[{"start":0,"text":"Host"}]},' \
+            '{"name":"Host","volume":1.0,"pan":0,"reverb":0.1,"offset":0.5,' \
             '"clips":[{"file":"audio/voice.aiff","start":0,"volume":1.0,"text":"Hello from the timeline smoke test.","chapter":"Hello"}]}]}' \
             > smoke/project.json
           "$BIN/timeline" mix smoke/project.json -o smoke/mix.wav
@@ -58,6 +59,7 @@ jobs:
           "$BIN/timeline" master smoke/mix.wav --lufs -20 --true-peak -3 -o smoke/master.m4a --project smoke/project.json
           "$BIN/timeline" master smoke/mix.wav --lufs -16 --true-peak -1 -o smoke/store.mp3 --project smoke/project.json
           "$BIN/timeline" measure --json smoke/master.m4a
+          "$BIN/timeline" render smoke/project.json -o smoke/episode.mp4 --size 640x360 --json
           "$BIN/timeline" chapters smoke/project.json --format txt
           "$BIN/timeline" subtitles smoke/project.json
 
