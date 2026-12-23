@@ -88,8 +88,11 @@ public final class MixRenderer {
 	}
 
 	/// Renders the mix into a sink created for the plan's format, and finishes it.
+	///
+	/// - Parameter levels: records each track's level while it renders (for the video's volume bars).
 	public func render(
 		plan existingPlan: MixPlan? = nil,
+		levels: TrackLevelRecorder? = nil,
 		makeSink: (_ sampleRate: Double, _ channelCount: Int) throws -> any AudioSink
 	) async throws -> MixReport {
 		let plan: MixPlan
@@ -99,11 +102,13 @@ public final class MixRenderer {
 			plan = try await self.plan()
 		}
 		let sink = try makeSink(plan.sampleRate, plan.channelCount)
-		return try await render(plan: plan, to: sink)
+		return try await render(plan: plan, to: sink, levels: levels)
 	}
 
 	/// Renders a planned mix into `sink` (which must match the plan's rate and channels) and finishes it.
-	public func render(plan: MixPlan, to sink: any AudioSink) async throws -> MixReport {
+	///
+	/// - Parameter levels: records each track's level while it renders (for the video's volume bars).
+	public func render(plan: MixPlan, to sink: any AudioSink, levels: TrackLevelRecorder? = nil) async throws -> MixReport {
 		let rate = plan.sampleRate
 		let timescale = CMTimeScale(rate.rounded())
 		let channels = plan.channelCount
@@ -225,6 +230,7 @@ public final class MixRenderer {
 			}
 			reader.add(output)
 			trackStreams.append(TrackStream(
+				trackIndex: trackIndex,
 				output: output,
 				channelCount: channels,
 				sampleRate: rate,
@@ -245,12 +251,14 @@ public final class MixRenderer {
 		let masterGain = Float(project.master.volume.linear)
 		var position: Int64 = 0
 		var peak: Float = 0
+		levels?.begin(sampleRate: rate, tracks: trackStreams.map(\.trackIndex))
 		while position < total {
 			let frames = Int(min(Int64(Self.blockFrames), total - position))
 			var mix = Array(repeating: [Float](repeating: 0, count: frames), count: channels)
 			for stream in trackStreams {
 				var block = try stream.take(frames: frames, reader: reader)
 				stream.applyChain(&block)
+				levels?.record(track: stream.trackIndex, block: block)
 				for channel in 0..<channels {
 					for index in 0..<frames {
 						mix[channel][index] += block[channel][index]
@@ -266,6 +274,7 @@ public final class MixRenderer {
 			try sink.write(AudioChunk(channels: mix))
 			position += Int64(frames)
 		}
+		levels?.finish(channelCount: channels)
 		if !trackStreams.isEmpty, reader.status == .reading {
 			reader.cancelReading()
 		}
@@ -285,6 +294,8 @@ public final class MixRenderer {
 /// One timeline track's decoded audio, positioned by presentation time, with its
 /// gain/pan/reverb chain.
 private final class TrackStream {
+	/// The timeline track this stream renders.
+	let trackIndex: Int
 	let output: AVAssetReaderAudioMixOutput
 	let channelCount: Int
 	let sampleRate: Double
@@ -299,7 +310,8 @@ private final class TrackStream {
 	private var bufferStart: Int64 = 0
 	private var finished = false
 
-	init(output: AVAssetReaderAudioMixOutput, channelCount: Int, sampleRate: Double, gain: Float, pan: Float, reverbSend: Float) {
+	init(trackIndex: Int, output: AVAssetReaderAudioMixOutput, channelCount: Int, sampleRate: Double, gain: Float, pan: Float, reverbSend: Float) {
+		self.trackIndex = trackIndex
 		self.output = output
 		self.channelCount = channelCount
 		self.sampleRate = sampleRate
