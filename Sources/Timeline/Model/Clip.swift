@@ -134,6 +134,16 @@ public struct Clip: Codable, Sendable, Equatable {
 		return elevenLabs != nil
 	}
 
+	/// Where a generated ElevenLabs take's timing is kept: `file` with its
+	/// extension replaced by `.alignment.json` (`audio/host_003.alignment.json`).
+	///
+	/// `nil` unless the clip has an ElevenLabs source and a `file`. Subtitles use
+	/// this file when the clip has no `alignment` of its own and the file exists.
+	public var alignmentSidecarPath: String? {
+		guard elevenLabs != nil, let file, !file.isEmpty else { return nil }
+		return (file as NSString).deletingPathExtension + ".alignment.json"
+	}
+
 	/// The clip start as a `CMTime` (without the track offset).
 	public var startTime: CMTime { CMTime(seconds: start, preferredTimescale: 48000) }
 }
@@ -264,8 +274,8 @@ public struct Alignment: Codable, Sendable, Equatable {
 /// An ElevenLabs take a clip's audio is generated from.
 ///
 /// The library does not call ElevenLabs itself: a ``ClipSourceResolver`` (for
-/// example one built on SwiftElevenLabs) turns this into a file. When `file` is
-/// set and exists, the cached take is used as is.
+/// example `ElevenLabsClipSourceResolver` in TimelineElevenLabs) turns this into
+/// a file. When `file` is set and exists, the cached take is used as is.
 public struct ElevenLabsSource: Codable, Sendable, Equatable {
 	/// The ElevenLabs voice ID.
 	public var voiceID: String

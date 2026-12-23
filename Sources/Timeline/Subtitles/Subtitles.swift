@@ -56,7 +56,7 @@ public enum Subtitles {
 				let length = Double(placement.length) / plan.sampleRate
 				let speaker = clip.speaker ?? (track.name.isEmpty ? nil : track.name)
 				var clipCues: [SubtitleCue]
-				if let source = clip.alignment {
+				if let source = clip.alignment ?? generatedAlignment(of: clip, project: project) {
 					let alignment = try load(source, project: project)
 					clipCues = alignedCues(alignment, offset: start - placement.sourceStart, from: start, until: start + length, options: options)
 				} else {
@@ -110,6 +110,13 @@ public enum Subtitles {
 	}
 
 	// MARK: - Timing
+
+	/// The timing written next to a generated ElevenLabs take, when it is there.
+	static func generatedAlignment(of clip: Clip, project: Project) -> AlignmentSource? {
+		guard let path = clip.alignmentSidecarPath,
+		      FileManager.default.fileExists(atPath: project.resolve(path).path) else { return nil }
+		return .file(path)
+	}
 
 	static func load(_ source: AlignmentSource, project: Project) throws -> Alignment {
 		switch source {
