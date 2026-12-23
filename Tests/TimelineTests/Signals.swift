@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 @testable import Timeline
 
 /// Generated test signals and scratch files.
@@ -66,6 +68,34 @@ enum Signals {
 		let writer = try PCMFileWriter(url: url, container: .wav, format: format, sampleRate: sampleRate, channelCount: chunk.channelCount)
 		try writer.write(chunk)
 		try writer.finishSynchronously()
+		return url
+	}
+
+	/// Writes a PNG of one colour (sRGB).
+	@discardableResult
+	static func writePNG(red: Int, green: Int, blue: Int, width: Int = 64, height: Int = 64, to url: URL) throws -> URL {
+		let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+		guard let context = CGContext(
+			data: nil,
+			width: width,
+			height: height,
+			bitsPerComponent: 8,
+			bytesPerRow: 0,
+			space: space,
+			bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+		) else {
+			throw TimelineError.writeFailed(url, underlying: "no bitmap context")
+		}
+		context.setFillColor(CGColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1))
+		context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+		guard let image = context.makeImage(),
+		      let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+			throw TimelineError.writeFailed(url, underlying: "cannot create a PNG")
+		}
+		CGImageDestinationAddImage(destination, image, nil)
+		guard CGImageDestinationFinalize(destination) else {
+			throw TimelineError.writeFailed(url, underlying: "cannot write the PNG")
+		}
 		return url
 	}
 
