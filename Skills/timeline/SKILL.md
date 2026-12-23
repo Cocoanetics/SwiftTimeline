@@ -89,6 +89,9 @@ The output extension picks the format: `.wav`, `.aiff`, `.caf` (Apple Lossless),
 - "MP3 needs LAME": run `brew install lame`, or set `TIMELINE_LAME_LIBRARY`.
 - "media file not found": paths resolve against the project file's folder.
 - "the ElevenLabs take has not been generated yet": the clip has an
-  `elevenlabs` source but no `file` on disk. Generate the take first.
+  `elevenlabs` source but no `file` on disk. Generate it with
+  `ELEVENLABS_API_KEY=… timeline mix project.json -o mix.wav --generate`
+  (needs a `timeline` built with `--traits ElevenLabs`). Existing takes are
+  kept; only missing ones are generated, with their timing next to them.
 - Mix peaks above 0 dBFS: lower `master.volume`, or write `.wav` with
   `--bit-depth 32` and master it.

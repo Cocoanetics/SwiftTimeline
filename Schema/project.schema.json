@@ -121,7 +121,7 @@
           ]
         },
         "elevenlabs": {
-          "description": "Extension: the ElevenLabs take this clip is generated from. A resolver (e.g. on SwiftElevenLabs) generates it into `file`; an existing `file` is used as is.",
+          "description": "Extension: the ElevenLabs take this clip is generated from. A resolver (TimelineElevenLabs, `timeline mix --generate`) generates a missing `.mp3` or `.wav` take into `file` and its timing into the clip's `alignment` file, else `<file stem>.alignment.json`; an existing `file` is used as is.",
           "type": "object",
           "properties": {
             "voice_id": { "type": "string" },

@@ -116,7 +116,28 @@ Gains are linear factors, as in ClawdCast. As an extension, they can also be wri
 
 ### ElevenLabs takes
 
-A clip can carry an `elevenlabs` source. The library does not call ElevenLabs. A `ClipSourceResolver` turns a clip into a file: the default one uses `file` and reports a missing take clearly. A resolver built on [SwiftElevenLabs](https://github.com/Cocoanetics/SwiftElevenLabs) will generate missing takes as a separate, optional target.
+A clip can carry an `elevenlabs` source. The `Timeline` library does not call ElevenLabs. A `ClipSourceResolver` turns a clip into a file: the default one uses `file` and reports a missing take clearly.
+
+The optional `TimelineElevenLabs` module generates missing takes with [SwiftElevenLabs](https://github.com/Cocoanetics/SwiftElevenLabs). It sits behind the `ElevenLabs` package trait, which is off by default, so a default build never fetches or compiles SwiftElevenLabs:
+
+```sh
+swift build -c release --product timeline --traits ElevenLabs
+ELEVENLABS_API_KEY=… timeline mix project.json -o mix.wav --generate
+```
+
+- Only takes whose `file` is missing are generated; an existing take is never touched, so later renders make no requests and stay byte-identical.
+- The take is spoken through the `with-timestamps` endpoint: `.mp3` files as `mp3_44100_128`, `.wav` files as 44.1 kHz PCM. The text is `elevenlabs.text`, else the clip's `text`; `settings` are ElevenLabs voice settings (`stability`, `similarity_boost`, `style`, `use_speaker_boost`, `speed`).
+- The character timing is written as `{"alignment": …}` to the clip's `alignment` file if it names one, else next to the take (`audio/host_003.mp3` → `audio/host_003.alignment.json`). Subtitles use that file for ElevenLabs clips without an `alignment`.
+
+In code, pass the resolver to the renderer (with `traits: ["ElevenLabs"]` on the package dependency):
+
+```swift
+import ElevenLabs
+import TimelineElevenLabs
+
+let resolver = ElevenLabsClipSourceResolver(client: ElevenLabsClient(apiKey: key))
+let renderer = MixRenderer(project: project, resolver: resolver)
+```
 
 ## Library
 
