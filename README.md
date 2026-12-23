@@ -127,7 +127,7 @@ A clip can carry an `elevenlabs` source. The library does not call ElevenLabs. A
 
 ## Video
 
-`timeline render project.json -o episode.mp4` mixes the project, masters the mix (`--lufs`, default −16, and `--true-peak`, default −1) and draws the picture over it. `--audio master.m4a` uses a finished soundtrack instead. `--size 1280x720` and `--fps 25` override the project's `video` settings. The output is H.264 with AAC sound in `.mp4`, `.m4v` or `.mov`; `.mp4` and `.m4v` also carry the project's `metadata` and cover.
+`timeline render project.json -o episode.mp4` mixes the project, masters the mix (`--lufs`, default −16, and `--true-peak`, default −1) and draws the picture over it; a silent mix, with nothing above the −70 LUFS gate, is used as it is. `--audio master.m4a` uses a finished soundtrack instead. `--size 1280x720` and `--fps 25` override the project's `video` settings; H.264 takes frames up to 8192×4320. The movie replaces the output file only once it is complete, so a failed or cancelled render leaves the previous file in place. The output is H.264 with AAC sound in `.mp4`, `.m4v` or `.mov`; `.mp4` and `.m4v` also carry the project's `metadata` and cover.
 
 What is drawn, track by track (later tracks on top):
 

@@ -13,6 +13,8 @@ public struct VideoFormat: Sendable, Equatable {
 
 	/// A dark blue-grey.
 	public static let defaultBackground = RGBAColor(red: 0x12 / 255, green: 0x15 / 255, blue: 0x1C / 255)
+	/// The most 16×16 macroblocks an H.264 frame may have (level 6.2's MaxFS).
+	static let maximumMacroblocks = 139_264
 
 	public init(width: Int = 1920, height: Int = 1080, fps: Int = 30, background: RGBAColor = VideoFormat.defaultBackground) {
 		self.width = width
@@ -33,10 +35,16 @@ public struct VideoFormat: Sendable, Equatable {
 	}
 
 	/// Refuses sizes and rates the H.264 encoder cannot take: odd or tiny sizes,
-	/// more than 8192 pixels a side, and rates outside 1…120 fps.
+	/// more than 8192 pixels a side, frames larger than H.264 allows (8192×4320),
+	/// and rates outside 1…120 fps.
 	public func validate() throws {
 		guard (16...8192).contains(width), (16...8192).contains(height), width % 2 == 0, height % 2 == 0 else {
 			throw TimelineError.invalidArgument("The video size must be even and 16…8192 pixels a side, not \(width)×\(height)")
+		}
+		// H.264's largest level (6.2) takes 139,264 macroblocks of 16×16 a frame. The
+		// encoder does not refuse a larger frame up front; it stops responding.
+		guard ((width + 15) / 16) * ((height + 15) / 16) <= Self.maximumMacroblocks else {
+			throw TimelineError.invalidArgument("A \(width)×\(height) frame is larger than H.264 allows (139,264 macroblocks, such as 8192×4320)")
 		}
 		guard (1...120).contains(fps) else {
 			throw TimelineError.invalidArgument("The frame rate must be 1…120 fps, not \(fps)")

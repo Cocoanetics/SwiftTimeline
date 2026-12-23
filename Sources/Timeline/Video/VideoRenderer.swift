@@ -42,6 +42,11 @@ public final class VideoRenderer {
 
 	/// Renders the movie.
 	///
+	/// The movie is written to a temporary file and replaces `url` only once it is
+	/// complete: a render that fails or is cancelled leaves an existing file as it
+	/// was, and no partial movie behind. `url` must not be one of the render's
+	/// inputs (the soundtrack, a clip's media, an avatar), not even through a link.
+	///
 	/// - Parameters:
 	///   - url: The movie to write (`.mp4`, `.m4v` or `.mov`); an existing file is replaced.
 	///   - soundtrack: The audio, typically the mastered mix, encoded as AAC. Without one the movie is silent.
@@ -80,6 +85,11 @@ public final class VideoRenderer {
 			resolver: resolver
 		)
 		warnings += scene.warnings
+		try AudioOutput.checkNotOverwriting(
+			url,
+			inputs: [soundtrack].compactMap { $0 } + plan.placements.map(\.url) + assets.map(\.url) + scene.inputs
+		)
+		try Task.checkCancellation()
 
 		let fps = CMTimeScale(format.fps)
 		let videoDuration = CMTime(value: Int64(scene.frameCount), timescale: fps)
@@ -116,10 +126,16 @@ public final class VideoRenderer {
 		// range sets how many frames the compositor draws.
 		reader.timeRange = CMTimeRange(start: .zero, duration: videoDuration)
 
-		try? FileManager.default.removeItem(at: url)
+		let partial = Self.temporaryLocation(for: url)
+		defer {
+			try? FileManager.default.removeItem(at: partial.file)
+			if let directory = partial.directory {
+				try? FileManager.default.removeItem(at: directory)
+			}
+		}
 		let writer: AVAssetWriter
 		do {
-			writer = try AVAssetWriter(outputURL: url, fileType: fileType)
+			writer = try AVAssetWriter(outputURL: partial.file, fileType: fileType)
 		} catch {
 			throw TimelineError.writeFailed(url, underlying: error.localizedDescription)
 		}
@@ -178,7 +194,7 @@ public final class VideoRenderer {
 		writer.startSession(atSourceTime: .zero)
 		let written: (frames: Int, audioEnd: CMTime)
 		do {
-			written = try Self.interleave(reader: reader, video: videoOutput, videoInput: videoInput, soundtrack: soundtrackInput, writer: writer, url: url)
+			written = try await Self.interleave(reader: reader, video: videoOutput, videoInput: videoInput, soundtrack: soundtrackInput, writer: writer, url: url)
 		} catch {
 			reader.cancelReading()
 			writer.cancelWriting()
@@ -188,6 +204,10 @@ public final class VideoRenderer {
 		await writer.finishWriting()
 		guard writer.status == .completed else {
 			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "the writer did not complete")
+		}
+		// The finished movie replaces the destination in one step.
+		guard rename(partial.file.path, url.path) == 0 else {
+			throw TimelineError.writeFailed(url, underlying: String(cString: strerror(errno)))
 		}
 		return VideoReport(
 			duration: max(videoDuration.seconds, written.audioEnd.seconds),
@@ -200,9 +220,53 @@ public final class VideoRenderer {
 		)
 	}
 
+	/// Where a video clip's picture plays: from timeline `start`, showing the file
+	/// from `source` (seconds in the file's own time) for `length` seconds.
+	struct PictureSpan: Equatable {
+		var start: Double
+		var source: Double
+		var length: Double
+	}
+
+	/// The picture of a clip that plays from timeline `start` for `length` seconds
+	/// and shows the file from `fileStart` on: for a clip with sound, the file time
+	/// the mix plays its sound from, so picture and sound show the same moment.
+	///
+	/// The picture is limited to the part of the file its video track covers
+	/// (`videoStart`…`videoEnd`, file time). Where the video starts later than the
+	/// sound, the picture starts later on the timeline too, rather than early.
+	static func pictureSpan(start: Double, length: Double, fileStart: Double, videoStart: Double, videoEnd: Double) -> PictureSpan? {
+		var span = PictureSpan(start: start, source: fileStart, length: length)
+		if span.source < videoStart {
+			let gap = videoStart - span.source
+			span.start += gap
+			span.length -= gap
+			span.source = videoStart
+		}
+		span.length = min(span.length, videoEnd - span.source)
+		return span.length > 0 ? span : nil
+	}
+
+	/// A file to write the movie to before it replaces `url`: in a temporary
+	/// directory on the same volume (so the final rename is atomic), or hidden next
+	/// to `url` where the volume has none.
+	private static func temporaryLocation(for url: URL) -> (file: URL, directory: URL?) {
+		let name = "\(url.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).\(url.pathExtension)"
+		if let directory = try? FileManager.default.url(
+			for: .itemReplacementDirectory,
+			in: .userDomainMask,
+			appropriateFor: url.deletingLastPathComponent(),
+			create: true
+		) {
+			return (directory.appendingPathComponent(name), directory)
+		}
+		return (url.deletingLastPathComponent().appendingPathComponent("." + name), nil)
+	}
+
 	/// Puts every video clip's picture on a composition track (overlapping clips on
-	/// separate tracks). A clip with sound plays its picture where the mix plays its
-	/// sound, so `whole_speech` keeps both whole; a silent one follows its own keys.
+	/// separate tracks). A clip with sound plays its picture where and as long as
+	/// the mix plays its sound, from the same moment of the file, so `whole_speech`
+	/// keeps both whole and in step; a silent one follows its own keys.
 	private func placePictures(in composition: AVMutableComposition) async throws -> ([ClipIndex: PictureSource], [AVURLAsset], [String]) {
 		var pictures: [ClipIndex: PictureSource] = [:]
 		var assets: [AVURLAsset] = []
@@ -224,59 +288,58 @@ public final class VideoRenderer {
 				}
 				assets.append(asset)
 				let (range, transform) = try await source.load(.timeRange, .preferredTransform)
-				let mediaStart = range.start.isNumeric ? range.start.seconds : 0
-				let mediaLength = range.duration.seconds
-				var start: Double
-				var length: Double
-				var inPoint: Double
+				let videoStart = range.start.isNumeric ? range.start.seconds : 0
+				let videoEnd = videoStart + range.duration.seconds
+				let start: Double
+				let length: Double
+				let fileStart: Double
 				let fadeIn: Double
 				let fadeOut: Double
 				if let placement = plan.placement(track: trackIndex, clip: clipIndex) {
 					start = Double(placement.timelineStart) / rate
 					length = Double(placement.length) / rate
-					inPoint = placement.sourceStart
+					// The mix's in-point counts from the file's audio track, which may
+					// start before or after its video: show the moment the sound plays.
+					fileStart = placement.mediaStart + placement.sourceStart
 					fadeIn = placement.fadeIn
 					fadeOut = placement.fadeOut
 					if placement.loops {
 						warnings.append("\(label): `loop` repeats the sound only; the picture plays once")
 					}
 				} else {
-					start = track.offset + clip.start
-					inPoint = max(0, clip.sourceStart ?? 0)
-					length = clip.duration ?? (mediaLength - inPoint)
+					let clipStart = track.offset + clip.start
+					// A picture cut before zero enters later into the file.
+					let inPoint = max(0, clip.sourceStart ?? 0) + max(0, -clipStart)
+					start = max(0, clipStart)
+					length = (clip.duration ?? (videoEnd - videoStart)) - max(0, -clipStart)
+					fileStart = videoStart + inPoint
 					fadeIn = clip.fadeIn ?? 0
 					fadeOut = clip.fadeOut ?? 0
-					if start < 0 {
-						inPoint -= start
-						length += start
-						start = 0
-					}
 				}
-				let shown = min(length, mediaLength - inPoint)
-				guard shown > 0 else {
-					warnings.append("\(label): nothing of the picture is left to show (in=\(String(format: "%.3f", inPoint)) s); skipped")
+				guard let span = Self.pictureSpan(start: start, length: length, fileStart: fileStart, videoStart: videoStart, videoEnd: videoEnd) else {
+					warnings.append("\(label): the picture has nothing to show from \(String(format: "%.3f", fileStart)) s into \(url.lastPathComponent); skipped")
 					continue
 				}
 				let lane: AVMutableCompositionTrack
-				if let free = lanes.firstIndex(where: { $0.end <= start }) {
+				if let free = lanes.firstIndex(where: { $0.end <= span.start }) {
 					lane = lanes[free].track
-					lanes[free].end = start + shown
+					lanes[free].end = span.start + span.length
 				} else {
 					guard let added = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
 						throw TimelineError.readFailed(underlying: "cannot add a composition track")
 					}
 					lane = added
-					lanes.append((added, start + shown))
+					lanes.append((added, span.start + span.length))
 				}
-				let duration = time(shown)
+				let duration = time(span.length)
 				do {
-					try lane.insertTimeRange(CMTimeRange(start: time(mediaStart + inPoint), duration: duration), of: source, at: time(start))
+					try lane.insertTimeRange(CMTimeRange(start: time(span.source), duration: duration), of: source, at: time(span.start))
 				} catch {
 					throw TimelineError.readFailed(underlying: "cannot place \(url.lastPathComponent): \(TimelineError.describe(error))")
 				}
 				pictures[ClipIndex(track: trackIndex, clip: clipIndex)] = PictureSource(
 					trackID: lane.trackID,
-					time: ScreenTime(start: start, end: start + duration.seconds, fadeIn: fadeIn, fadeOut: fadeOut),
+					time: ScreenTime(start: span.start, end: span.start + duration.seconds, fadeIn: fadeIn, fadeOut: fadeOut),
 					transform: transform
 				)
 			}
@@ -286,6 +349,9 @@ public final class VideoRenderer {
 
 	/// Feeds the writer frames and soundtrack in time order, whichever input is
 	/// ready (the writer interleaves the tracks and holds back one that runs ahead).
+	///
+	/// Stops with `CancellationError` when the task is cancelled; while the writer
+	/// is busy it sleeps instead of holding its thread.
 	private static func interleave(
 		reader: AVAssetReader,
 		video: AVAssetReaderVideoCompositionOutput,
@@ -293,7 +359,7 @@ public final class VideoRenderer {
 		soundtrack: (input: AVAssetWriterInput, format: CMAudioFormatDescription, reader: AudioFileReader)?,
 		writer: AVAssetWriter,
 		url: URL
-	) throws -> (frames: Int, audioEnd: CMTime) {
+	) async throws -> (frames: Int, audioEnd: CMTime) {
 		func nextFrame() throws -> CMSampleBuffer? {
 			if let frame = video.copyNextSampleBuffer() {
 				return frame
@@ -319,6 +385,7 @@ public final class VideoRenderer {
 		let sampleRate = soundtrack?.reader.sampleRate ?? 48000
 		var lastProgress = Date()
 		while frame != nil || chunk != nil {
+			try Task.checkCancellation()
 			let frameTime = frame.map { CMSampleBufferGetPresentationTimeStamp($0).seconds } ?? .infinity
 			let audioTime = chunk == nil ? .infinity : Double(audioFrames) / sampleRate
 			var appended = false
@@ -350,7 +417,7 @@ public final class VideoRenderer {
 			if Date().timeIntervalSince(lastProgress) > 60 {
 				throw TimelineError.writeFailed(url, underlying: "the writer stopped accepting data")
 			}
-			Thread.sleep(forTimeInterval: 0.001)
+			try await Task.sleep(nanoseconds: 1_000_000)
 		}
 		return (frames, CMTime(value: audioFrames, timescale: CMTimeScale(sampleRate.rounded())))
 	}

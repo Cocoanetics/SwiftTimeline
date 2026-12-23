@@ -37,8 +37,8 @@
       "description": "Extension: the frame of the video render (`timeline render`); its --size and --fps override these.",
       "type": "object",
       "properties": {
-        "width": { "type": "integer", "minimum": 16, "maximum": 8192, "description": "Frame width in pixels, even (default 1920)." },
-        "height": { "type": "integer", "minimum": 16, "maximum": 8192, "description": "Frame height in pixels, even (default 1080)." },
+        "width": { "type": "integer", "minimum": 16, "maximum": 8192, "description": "Frame width in pixels, even (default 1920). H.264 takes frames up to 8192×4320 (139,264 macroblocks)." },
+        "height": { "type": "integer", "minimum": 16, "maximum": 8192, "description": "Frame height in pixels, even (default 1080). H.264 takes frames up to 8192×4320 (139,264 macroblocks)." },
         "fps": { "type": "integer", "minimum": 1, "maximum": 120, "description": "Frames per second (default 30)." },
         "background": { "$ref": "#/$defs/color", "description": "Background colour (default #12151C)." }
       }

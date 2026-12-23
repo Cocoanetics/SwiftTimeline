@@ -185,6 +185,90 @@ struct VideoTests {
 		#expect(writer.status == .completed)
 	}
 
+	/// The grey of frame `index` of ``writeTake(to:seconds:soundFrom:)``: 12 levels a frame apart.
+	private func takeGrey(_ index: Int) -> Int {
+		10 + 12 * index
+	}
+
+	/// A filmed take, 64×36 at 10 fps: every frame its own grey (``takeGrey(_:)``),
+	/// and a tone from `soundFrom` seconds into the file to the end, as when a
+	/// camera's sound starts after its picture.
+	private func writeTake(to url: URL, seconds: Int, soundFrom: Double) async throws {
+		let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+		let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
+			AVVideoCodecKey: AVVideoCodecType.h264,
+			AVVideoWidthKey: 64,
+			AVVideoHeightKey: 36,
+			AVVideoColorPropertiesKey: [
+				AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+				AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+				AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+			]
+		])
+		video.expectsMediaDataInRealTime = false
+		let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
+			kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+			kCVPixelBufferWidthKey as String: 64,
+			kCVPixelBufferHeightKey as String: 36
+		])
+		let audio = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+			AVFormatIDKey: kAudioFormatLinearPCM,
+			AVSampleRateKey: 48000,
+			AVNumberOfChannelsKey: 1,
+			AVLinearPCMBitDepthKey: 32,
+			AVLinearPCMIsFloatKey: true,
+			AVLinearPCMIsBigEndianKey: false,
+			AVLinearPCMIsNonInterleaved: false
+		])
+		audio.expectsMediaDataInRealTime = false
+		writer.add(video)
+		writer.add(audio)
+		#expect(writer.startWriting())
+		writer.startSession(atSourceTime: .zero)
+		let format = try PCMSampleBuffer.formatDescription(sampleRate: 48000, channelCount: 1, url: url)
+		let tone = Signals.sine(frequency: 440, level: -12, seconds: Double(seconds) - soundFrom, channels: 1)
+		let soundStart = Int64((soundFrom * 48000).rounded())
+		var frame = 0
+		var written = 0
+		while frame < seconds * 10 || written < tone.frameCount {
+			if frame < seconds * 10, video.isReadyForMoreMediaData {
+				var created: CVPixelBuffer?
+				CVPixelBufferPoolCreatePixelBuffer(nil, try #require(adaptor.pixelBufferPool), &created)
+				let buffer = try #require(created)
+				CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+				CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, .shouldPropagate)
+				CVPixelBufferLockBaseAddress(buffer, [])
+				let base = try #require(CVPixelBufferGetBaseAddress(buffer)).assumingMemoryBound(to: UInt8.self)
+				let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+				let grey = UInt8(takeGrey(frame))
+				for row in 0..<36 {
+					for column in 0..<64 {
+						let offset = row * bytesPerRow + column * 4
+						(base[offset], base[offset + 1], base[offset + 2], base[offset + 3]) = (grey, grey, grey, 255)
+					}
+				}
+				CVPixelBufferUnlockBaseAddress(buffer, [])
+				#expect(adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 10)))
+				frame += 1
+				if frame == seconds * 10 {
+					video.markAsFinished()
+				}
+			} else if written < tone.frameCount, audio.isReadyForMoreMediaData {
+				let end = min(written + 4800, tone.frameCount)
+				let chunk = AudioChunk(channels: [Array(tone.channels[0][written..<end])])
+				#expect(audio.append(try PCMSampleBuffer.make(chunk, format: format, at: soundStart + Int64(written), sampleRate: 48000, url: url)))
+				written = end
+				if written == tone.frameCount {
+					audio.markAsFinished()
+				}
+			} else {
+				try await Task.sleep(nanoseconds: 1_000_000)
+			}
+		}
+		await writer.finishWriting()
+		#expect(writer.status == .completed)
+	}
+
 	// MARK: - The format
 
 	@Test("Video keys decode, round-trip and report bad values")
@@ -250,6 +334,9 @@ struct VideoTests {
 		#expect(throws: TimelineError.self) { try VideoFormat(width: 1921).validate() }
 		#expect(throws: TimelineError.self) { try VideoFormat(height: 8).validate() }
 		#expect(throws: TimelineError.self) { try VideoFormat(fps: 0).validate() }
+		// H.264's largest frame is 8192×4320; at 8192×8192 the encoder stops responding instead of failing.
+		try VideoFormat(width: 8192, height: 4320).validate()
+		#expect(throws: TimelineError.self) { try VideoFormat(width: 8192, height: 8192).validate() }
 		#expect(VideoFormat(fps: 30).frameCount(for: 10) == 300)
 		#expect(VideoFormat(fps: 30).frameCount(for: 10.01) == 301)
 		#expect(try VideoRenderer.fileType(for: URL(fileURLWithPath: "/tmp/x.MP4")) == .mp4)
@@ -523,5 +610,168 @@ struct VideoTests {
 		let rendered = try await frame(of: url, at: 0.5)
 		#expect(close(rendered.rgb(80, 90), look, within: 4))
 		#expect(close(rendered.rgb(240, 90), look, within: 4))
+	}
+
+	// MARK: - Sound and picture in step
+
+	@Test("A clip's picture shows the moment its sound plays, wherever the file's tracks start")
+	func pictureSpans() {
+		// Audio track 0.25 s after the video's, in 0.5: the mix plays file time 0.75 on.
+		#expect(VideoRenderer.pictureSpan(start: 2, length: 1.5, fileStart: 0.25 + 0.5, videoStart: 0, videoEnd: 3)
+			== VideoRenderer.PictureSpan(start: 2, source: 0.75, length: 1.5))
+		// Video track 0.125 s after the audio's: the picture joins 0.125 s into the clip, in step.
+		#expect(VideoRenderer.pictureSpan(start: 2, length: 1.5, fileStart: 0, videoStart: 0.125, videoEnd: 3)
+			== VideoRenderer.PictureSpan(start: 2.125, source: 0.125, length: 1.375))
+		// The picture ends with the video, even when the sound goes on.
+		#expect(VideoRenderer.pictureSpan(start: 2, length: 5, fileStart: 1, videoStart: 0, videoEnd: 3)
+			== VideoRenderer.PictureSpan(start: 2, source: 1, length: 2))
+		#expect(VideoRenderer.pictureSpan(start: 2, length: 1, fileStart: 3, videoStart: 0, videoEnd: 3) == nil)
+	}
+
+	@Test("A take whose sound starts after its picture: the frame on screen when the sound starts is the frame filmed with it")
+	func lateSound() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		try await writeTake(to: directory.appendingPathComponent("take.mov"), seconds: 2, soundFrom: 0.5)
+		let project = Project(
+			tracks: [Track(name: "Camera", kind: .video, clips: [
+				Clip(kind: .video, file: "take.mov", start: 1, text: "Hello from the take.")
+			])],
+			policy: Policy(wholeSpeech: true),
+			baseURL: directory
+		)
+		let renderer = MixRenderer(project: project)
+		let plan = try await renderer.plan()
+		let placement = try #require(plan.placement(track: 0, clip: 0))
+		let recorder = TrackLevelRecorder()
+		let mixURL = directory.appendingPathComponent("mix.wav")
+		_ = try await renderer.render(plan: plan, levels: recorder) { sampleRate, channels in
+			try AudioOutput.makeSink(url: mixURL, sampleRate: sampleRate, channelCount: channels)
+		}
+		// The sound starts 0.5 s into the take, so 1.5 s into the programme.
+		let levels = recorder.levels
+		#expect(levels.level(track: 0, at: 1.45) == 0)
+		#expect(levels.level(track: 0, at: 1.55) > 0.1)
+		let url = directory.appendingPathComponent("out.mp4")
+		_ = try await VideoRenderer(project: project, plan: plan, levels: levels)
+			.render(to: url, soundtrack: mixURL, format: VideoFormat(width: 160, height: 90, fps: 10))
+		// Frame 15 (1.5–1.6 s) shows the take's frame 5, filmed 0.5 s in, when the sound starts.
+		for (time, take) in [(1.05, 0), (1.55, 5), (2.25, 12)] {
+			let grey = try await frame(of: url, at: time).rgb(80, 45)
+			#expect(close(grey, Array(repeating: takeGrey(take), count: 3), within: 5), "at \(time) s: \(grey), take frame \(take)")
+		}
+		#expect(abs(Double(placement.timelineEnd) / plan.sampleRate - 3) < 0.01)
+	}
+
+	// MARK: - A silent mix
+
+	@Test("A project whose only clip is silent renders: mastering steps aside and the silent mix is the soundtrack")
+	func silentMix() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		try Signals.writeWAV(Signals.silence(seconds: 2), to: directory.appendingPathComponent("silent.wav"))
+		let project = Project(
+			tracks: [
+				Track(name: "Speakers", kind: .speakerMetadata, clips: [Clip(start: 0, text: "Host")]),
+				Track(name: "Host", clips: [Clip(file: "silent.wav", start: 0)])
+			],
+			baseURL: directory
+		)
+		let renderer = MixRenderer(project: project)
+		let plan = try await renderer.plan()
+		#expect(plan.placements.count == 1)
+		let recorder = TrackLevelRecorder()
+		let mixURL = directory.appendingPathComponent("mix.wav")
+		_ = try await renderer.render(plan: plan, levels: recorder) { sampleRate, channels in
+			try AudioOutput.makeSink(url: mixURL, sampleRate: sampleRate, channelCount: channels, options: AudioOutputOptions(bitDepth: 32))
+		}
+		// `master` refuses silence; `masterIfAudible` steps aside without creating an output.
+		await #expect(throws: TimelineError.self) {
+			_ = try await Mastering.master(input: mixURL, settings: Mastering.Settings()) { _, channels in
+				MemoryAudioSink(channelCount: channels)
+			}
+		}
+		var sinks = 0
+		let mastering = try await Mastering.masterIfAudible(input: mixURL, settings: Mastering.Settings()) { _, channels in
+			sinks += 1
+			return MemoryAudioSink(channelCount: channels)
+		}
+		#expect(mastering == nil)
+		#expect(sinks == 0)
+		// As `timeline render` then does: the silent mix is the soundtrack.
+		let url = directory.appendingPathComponent("silent.mp4")
+		let report = try await VideoRenderer(project: project, plan: plan, levels: recorder.levels)
+			.render(to: url, soundtrack: mixURL, format: VideoFormat(width: 320, height: 180, fps: 10))
+		#expect(report.frames == 20)
+		#expect(report.warnings.isEmpty)
+		#expect(try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).count == 1)
+	}
+
+	// MARK: - The output file
+
+	@Test("A render never writes over one of its inputs")
+	func inputsAreSafe() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let camera = directory.appendingPathComponent("camera.mov")
+		try await writeMovie(to: camera, seconds: 1, red: 0, green: 200, blue: 0)
+		let original = try Data(contentsOf: camera)
+		let project = Project(
+			tracks: [Track(name: "Camera", kind: .video, clips: [Clip(kind: .video, file: "camera.mov", start: 0)])],
+			baseURL: directory
+		)
+		let renderer = VideoRenderer(project: project, plan: try await MixPlan.make(project: project), levels: TrackLevels(interval: 0.01))
+		for target in [camera, directory.appendingPathComponent("./camera.mov")] {
+			await #expect(throws: TimelineError.self) {
+				_ = try await renderer.render(to: target, soundtrack: nil, format: VideoFormat(width: 160, height: 90, fps: 10))
+			}
+		}
+		#expect(try Data(contentsOf: camera) == original)
+	}
+
+	@Test("A render that fails keeps the existing movie and leaves no partial file")
+	func failedRender() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		try Signals.writeWAV(Signals.sine(level: -12, seconds: 1), to: directory.appendingPathComponent("a.wav"))
+		let project = Project(tracks: [Track(name: "A", clips: [Clip(file: "a.wav", start: 0)])], baseURL: directory)
+		let url = directory.appendingPathComponent("episode.mp4")
+		let previous = Data("the previous episode".utf8)
+		try previous.write(to: url)
+		let renderer = VideoRenderer(project: project, plan: try await MixPlan.make(project: project), levels: TrackLevels(interval: 0.01))
+		// AAC has no 1 bit/s setting: the writer refuses it when writing starts, after it created its file.
+		await #expect(throws: TimelineError.self) {
+			_ = try await renderer.render(
+				to: url,
+				soundtrack: directory.appendingPathComponent("a.wav"),
+				format: VideoFormat(width: 160, height: 90, fps: 10),
+				audioBitrate: 1
+			)
+		}
+		#expect(try Data(contentsOf: url) == previous)
+		#expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == ["a.wav", "episode.mp4"])
+	}
+
+	@Test("Cancelling a render stops it and leaves no movie")
+	func cancelledRender() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		// Ten minutes of frames: far longer than the moment before the cancel.
+		let project = Project(
+			tracks: [Track(name: "Titles", kind: .title, clips: [Clip(kind: .title, start: 0, duration: 600, text: "A long one")])],
+			baseURL: directory
+		)
+		let plan = try await MixPlan.make(project: project)
+		let url = directory.appendingPathComponent("long.mp4")
+		let render = Task {
+			try await VideoRenderer(project: project, plan: plan, levels: TrackLevels(interval: 0.01))
+				.render(to: url, soundtrack: nil, format: VideoFormat(width: 320, height: 180, fps: 30))
+		}
+		try await Task.sleep(nanoseconds: 300_000_000)
+		render.cancel()
+		let result = await render.result
+		#expect(throws: CancellationError.self) { try result.get() }
+		#expect(!FileManager.default.fileExists(atPath: url.path))
+		#expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
 	}
 }

@@ -122,13 +122,16 @@ final class VideoScene: Sendable {
 	let layers: [Layer]
 	let speakerCount: Int
 	let warnings: [String]
+	/// The images and avatars the scene was drawn from.
+	let inputs: [URL]
 
-	init(format: VideoFormat, frameCount: Int, layers: [Layer], speakerCount: Int, warnings: [String]) {
+	init(format: VideoFormat, frameCount: Int, layers: [Layer], speakerCount: Int, warnings: [String], inputs: [URL] = []) {
 		self.format = format
 		self.frameCount = frameCount
 		self.layers = layers
 		self.speakerCount = speakerCount
 		self.warnings = warnings
+		self.inputs = inputs
 	}
 
 	/// Seconds covered by the frames.
@@ -282,11 +285,15 @@ extension VideoScene {
 
 		var layers: [Layer] = []
 		var warnings: [String] = []
+		var inputs: [URL] = []
 		var speakerCount = 0
 		func warn(_ message: String) {
 			if !warnings.contains(message) {
 				warnings.append(message)
 			}
+		}
+		func read(_ url: URL) {
+			inputs.append(url)
 		}
 		for (trackIndex, track) in project.tracks.enumerated() {
 			if track.kind == .speakerMetadata {
@@ -300,7 +307,8 @@ extension VideoScene {
 					frameCount: frameCount,
 					end: end,
 					resolver: resolver,
-					warn: warn
+					warn: warn,
+					read: read
 				)
 				speakerCount += track.clips.count
 				layers.append(.speakers(panel))
@@ -319,6 +327,7 @@ extension VideoScene {
 				case .image:
 					guard time.end > time.start else { continue }
 					let url = try await resolver.resolve(clip: clip, clipIndex: clipIndex, track: track, project: project)
+					read(url)
 					let rect = (clip.rect ?? .full).pixels(width: format.width, height: format.height)
 					guard let image = Drawing.render(try Drawing.loadImage(at: url), size: rect.size, fit: clip.fit ?? .cover) else {
 						throw TimelineError.readFailed(underlying: "cannot draw the image of \(label)")
@@ -351,7 +360,7 @@ extension VideoScene {
 				}
 			}
 		}
-		return VideoScene(format: format, frameCount: frameCount, layers: layers, speakerCount: speakerCount, warnings: warnings)
+		return VideoScene(format: format, frameCount: frameCount, layers: layers, speakerCount: speakerCount, warnings: warnings, inputs: inputs)
 	}
 
 	/// Proportions of a speaker card, from the avatar diameter.
@@ -388,7 +397,8 @@ extension VideoScene {
 		frameCount: Int,
 		end: Double,
 		resolver: any ClipSourceResolver,
-		warn: (String) -> Void
+		warn: (String) -> Void,
+		read: (URL) -> Void
 	) async throws -> SpeakerPanel {
 		struct Speaker {
 			var clip: Clip
@@ -402,6 +412,7 @@ extension VideoScene {
 			var image: CGImage?
 			if let file = clip.file, !file.isEmpty {
 				let url = try await resolver.resolve(clip: clip, clipIndex: clipIndex, track: track, project: project)
+				read(url)
 				image = try Drawing.loadImage(at: url)
 			}
 			let start = track.offset + clip.start
