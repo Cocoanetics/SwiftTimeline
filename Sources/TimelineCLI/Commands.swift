@@ -200,8 +200,11 @@ struct RenderCommand: AsyncParsableCommand {
 	/// What `--json` prints.
 	struct Report: Encodable {
 		var mix: MixReport
+		/// Absent when the soundtrack was given (--audio), silent or empty.
 		var mastering: Mastering.Report?
 		var video: VideoReport
+		/// What happened to the soundtrack, when it was not mastered.
+		var warnings: [String]
 	}
 
 	/// Swallows the mix when --audio supplies the soundtrack; only the track levels are kept.
@@ -276,6 +279,7 @@ struct RenderCommand: AsyncParsableCommand {
 		let levels = TrackLevelRecorder()
 		let mix: MixReport
 		var mastering: Mastering.Report?
+		var notes: [String] = []
 		var soundtrack = soundtrackURL
 		if soundtrackURL != nil {
 			mix = try await renderer.render(plan: plan, to: DiscardingSink(), levels: levels)
@@ -288,10 +292,16 @@ struct RenderCommand: AsyncParsableCommand {
 			}
 			if !plan.placements.isEmpty {
 				let masterURL = scratch.appendingPathComponent("master.wav")
-				mastering = try await Mastering.master(input: mixURL, settings: settings) { sampleRate, channels in
+				mastering = try await Mastering.masterIfAudible(input: mixURL, settings: settings) { sampleRate, channels in
 					try AudioOutput.makeSink(url: masterURL, sampleRate: sampleRate, channelCount: channels, options: float)
 				}
-				soundtrack = masterURL
+				if mastering != nil {
+					soundtrack = masterURL
+				} else {
+					// No gain brings silence to a target: the silent mix is the soundtrack.
+					soundtrack = mixURL
+					notes.append("the mix is silent (no loudness above the −70 LUFS gate); the soundtrack is not mastered")
+				}
 			}
 		}
 
@@ -304,9 +314,9 @@ struct RenderCommand: AsyncParsableCommand {
 			metadata: try OutputMetadata(project: project, duration: plan.duration)
 		)
 		if json {
-			try printJSON(Report(mix: mix, mastering: mastering, video: report))
+			try printJSON(Report(mix: mix, mastering: mastering, video: report, warnings: notes))
 		} else {
-			for warning in mix.warnings + report.warnings {
+			for warning in mix.warnings + notes + report.warnings {
 				warn(warning)
 			}
 			let speakers = report.speakers == 1 ? "1 speaker" : "\(report.speakers) speakers"

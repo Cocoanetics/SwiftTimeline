@@ -82,7 +82,7 @@ public enum Mastering {
 		}
 	}
 
-	/// Masters a file.
+	/// Masters a file. A silent file (no loudness above the −70 LUFS gate) is an error.
 	///
 	/// - Parameter makeSink: creates the output for the given sample rate and
 	///   channel count. It is called again (and must replace the file) if a pass
@@ -92,6 +92,20 @@ public enum Mastering {
 		settings: Settings,
 		makeSink: (_ sampleRate: Double, _ channelCount: Int) throws -> any AudioSink
 	) async throws -> Report {
+		guard let report = try await masterIfAudible(input: url, settings: settings, makeSink: makeSink) else {
+			throw TimelineError.invalidArgument("\(url.lastPathComponent) is silent (no loudness above the −70 LUFS gate); nothing to master")
+		}
+		return report
+	}
+
+	/// Masters a file like ``master(input:settings:makeSink:)``, but returns `nil`
+	/// for a silent file (no loudness above the −70 LUFS gate, so no gain reaches a
+	/// target) without calling `makeSink`.
+	public static func masterIfAudible(
+		input url: URL,
+		settings: Settings,
+		makeSink: (_ sampleRate: Double, _ channelCount: Int) throws -> any AudioSink
+	) async throws -> Report? {
 		try settings.validate()
 		let reader = try AudioFileReader(url: url)
 		if settings.downmixToMono, reader.channelCount > 2 {
@@ -107,7 +121,7 @@ public enum Mastering {
 			: try LoudnessMeter.channelWeights(channelCount: reader.channelCount, layout: reader.channelLayout)
 		let inputMeasurement = try measure(reader, weights: weights, downmix: settings.downmixToMono)
 		guard inputMeasurement.integratedLoudness.isFinite else {
-			throw TimelineError.invalidArgument("\(url.lastPathComponent) is silent (no loudness above the −70 LUFS gate); nothing to master")
+			return nil
 		}
 		let gain = settings.targetLoudness - inputMeasurement.integratedLoudness
 		guard gain.isFinite, abs(gain) <= 120 else {

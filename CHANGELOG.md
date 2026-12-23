@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 - Video render (`VideoRenderer`, `timeline render project.json -o episode.mp4 [--size 1920x1080 --fps 30]`): the speakers of each `speaker_metadata` track with their avatars, name plates and volume bars, plus image, title and video clips, over the mastered mix, as H.264 + AAC in `.mp4`, `.m4v` or `.mov`. Frames are drawn by a custom `AVVideoCompositing` compositor with Core Graphics; the same project gives the same frames.
 - Per-track RMS levels recorded while the mix renders (`TrackLevelRecorder`, `TrackLevels`, `MixRenderer.render(plan:to:levels:)`); the volume bars follow them, counted only while one of the speaker's own clips plays.
 - Optional project keys for the video: `video` (`width`, `height`, `fps`, `background`) and, on clips, `rect`, `fit`, `color` and `style` (font, size, colour, plate, alignment). `speaker_metadata` clips are speakers: avatar `file`, name in `text`, optional `speaker` to match the audio.
+- `Mastering.masterIfAudible`: masters like `master`, but returns `nil` for a silent input instead of failing. `timeline render` uses it, so a silent mix becomes the soundtrack as it is.
 
 ### Changed
 - The `.m4a` writer and the movie writer share the PCM-to-`CMSampleBuffer` code.
