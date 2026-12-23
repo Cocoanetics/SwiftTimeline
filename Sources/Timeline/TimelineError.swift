@@ -9,6 +9,7 @@ public enum TimelineError: Error, LocalizedError, Equatable {
 	case unresolvedElevenLabsTake(track: String, clip: Int)
 	case noAudio(URL)
 	case unreadableAudio(URL, underlying: String)
+	case unreadableImage(URL, underlying: String)
 	case readFailed(underlying: String)
 	case unsupportedOutput(String)
 	case writeFailed(URL, underlying: String)
@@ -31,6 +32,8 @@ public enum TimelineError: Error, LocalizedError, Equatable {
 			return "No audio track in \(url.path)"
 		case .unreadableAudio(let url, let underlying):
 			return "Cannot read audio \(url.path): \(underlying)"
+		case .unreadableImage(let url, let underlying):
+			return "Cannot read image \(url.path): \(underlying)"
 		case .readFailed(let underlying):
 			return "Rendering failed: \(underlying)"
 		case .unsupportedOutput(let message):
