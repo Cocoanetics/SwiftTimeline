@@ -46,7 +46,7 @@ struct ElevenLabsResolverTests {
 		#expect(url.standardizedFileURL == take.standardizedFileURL)
 		#expect(server.requests.isEmpty)
 		#expect(try Data(contentsOf: take) == Data("existing".utf8))
-		#expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("host.alignment.json").path))
+		#expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("host.mp3.alignment.json").path))
 	}
 
 	@Test("A missing take is generated into `file` with its timing next to it")
@@ -75,7 +75,7 @@ struct ElevenLabsResolverTests {
 		#expect(settings["use_speaker_boost"] as? Bool == true)
 
 		// The sidecar decodes as Timeline's alignment, so subtitles follow the words.
-		let sidecar = directory.appendingPathComponent("audio/host.alignment.json")
+		let sidecar = directory.appendingPathComponent("audio/host.mp3.alignment.json")
 		let alignment = try JSONDecoder().decode(Timeline.Alignment.self, from: Data(contentsOf: sidecar))
 		#expect(alignment.characters == ["H", "i"])
 		#expect(alignment.characterEndTimes == [0.1, 0.2])
@@ -100,9 +100,9 @@ struct ElevenLabsResolverTests {
 		let data = try Data(contentsOf: url)
 		#expect(data.prefix(4) == Data("RIFF".utf8))
 		#expect(data.suffix(audio.count) == audio)
-		#expect(server.requests.first?.url.query == "output_format=pcm_44100")
+		#expect(server.requests.first?.url.query == "output_format=pcm_24000")
 		#expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("timing/host.json").path))
-		#expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("host.alignment.json").path))
+		#expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("host.wav.alignment.json").path))
 	}
 
 	@Test("Takes that cannot be generated fail before any request")

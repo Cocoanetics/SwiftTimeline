@@ -34,11 +34,13 @@ public struct ElevenLabsClipSourceResolver: ClipSourceResolver {
 		return url
 	}
 
-	/// The `output_format` for a take file: MP3 for `.mp3`, 44.1 kHz PCM in a WAV for `.wav`.
+	/// The `output_format` for a take file: MP3 for `.mp3`, 24 kHz PCM in a WAV for `.wav`.
+	///
+	/// 24 kHz is the highest PCM rate every subscription tier gets (`pcm_44100` needs Pro).
 	static func outputFormat(for url: URL) -> OutputFormat? {
 		switch url.pathExtension.lowercased() {
 		case "mp3": return .mp3_44100_128
-		case "wav", "wave": return .pcm_44100
+		case "wav", "wave": return .pcm_24000
 		default: return nil
 		}
 	}
@@ -86,7 +88,7 @@ public struct ElevenLabsClipSourceResolver: ClipSourceResolver {
 		} catch {
 			throw TimelineError.readFailed(underlying: "\(location): ElevenLabs: \(error.localizedDescription)")
 		}
-		let audio = format.isPCM ? WAV.data(pcm: speech.audio, sampleRate: format.sampleRate ?? 44100) : speech.audio
+		let audio = format.isPCM ? WAV.data(pcm: speech.audio, sampleRate: format.sampleRate ?? 24000) : speech.audio
 
 		// The timing first and the take last: a take on disk always has its timing next to it.
 		if let alignment = speech.alignment, let alignmentURL = alignmentURL(for: clip, project: project) {
