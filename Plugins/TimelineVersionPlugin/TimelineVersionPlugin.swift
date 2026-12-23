@@ -16,7 +16,7 @@ import Foundation
 // the paths in forward-slash (`D:/…`) form. Any failure falls back to "0.0.0", so
 // a shallow checkout with no tags never breaks the build.
 @main
-struct VersionGeneratorPlugin: BuildToolPlugin {
+struct TimelineVersionPlugin: BuildToolPlugin {
 	func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
 		let outputURL = context.pluginWorkDirectoryURL.appending(path: "GeneratedVersion.swift")
 
