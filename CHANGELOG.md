@@ -17,4 +17,4 @@ All notable changes to this project are documented here. The format follows
 - `timeline` CLI: `mix`, `measure`, `master`, `chapters`, `subtitles`.
 - Agent skill in `Skills/timeline/SKILL.md`.
 - `TimelineElevenLabs` behind the `ElevenLabs` package trait (off by default): `ElevenLabsClipSourceResolver` generates missing ElevenLabs takes with SwiftElevenLabs' `with-timestamps` endpoint and writes the character timing next to each take; `timeline mix --generate` uses it with `ELEVENLABS_API_KEY`. Existing takes are never regenerated.
-- Subtitles use a generated take's timing sidecar (`<take>.alignment.json`) when the clip has no `alignment`.
+- Subtitles use a generated take's timing sidecar (`<take file>.alignment.json`, e.g. `host.mp3.alignment.json`) when the clip has no `alignment`.

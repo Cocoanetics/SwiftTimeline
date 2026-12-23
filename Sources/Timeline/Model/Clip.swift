@@ -134,14 +134,15 @@ public struct Clip: Codable, Sendable, Equatable {
 		return elevenLabs != nil
 	}
 
-	/// Where a generated ElevenLabs take's timing is kept: `file` with its
-	/// extension replaced by `.alignment.json` (`audio/host_003.alignment.json`).
+	/// Where a generated ElevenLabs take's timing is kept: `file` with
+	/// `.alignment.json` appended (`audio/host_003.mp3.alignment.json`), so takes
+	/// that differ only in extension keep their own timing.
 	///
 	/// `nil` unless the clip has an ElevenLabs source and a `file`. Subtitles use
 	/// this file when the clip has no `alignment` of its own and the file exists.
 	public var alignmentSidecarPath: String? {
 		guard elevenLabs != nil, let file, !file.isEmpty else { return nil }
-		return (file as NSString).deletingPathExtension + ".alignment.json"
+		return file + ".alignment.json"
 	}
 
 	/// The clip start as a `CMTime` (without the track offset).

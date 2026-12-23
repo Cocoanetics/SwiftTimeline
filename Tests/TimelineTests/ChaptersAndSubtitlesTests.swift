@@ -99,7 +99,7 @@ struct ChaptersAndSubtitlesTests {
 		let directory = try Signals.temporaryDirectory()
 		defer { try? FileManager.default.removeItem(at: directory) }
 		let clip = Clip(file: "audio/host.mp3", start: 5, text: "Hi there. Bye", elevenLabs: ElevenLabsSource(voiceID: "voice"))
-		#expect(clip.alignmentSidecarPath == "audio/host.alignment.json")
+		#expect(clip.alignmentSidecarPath == "audio/host.mp3.alignment.json")
 		#expect(Clip(file: "audio/host.mp3", start: 0, text: "Hi").alignmentSidecarPath == nil)
 		var project = Project(tracks: [Track(name: "Host", clips: [clip])])
 		project.baseURL = directory
@@ -112,7 +112,7 @@ struct ChaptersAndSubtitlesTests {
 		let alignment = Alignment(characters: characters, characterStartTimes: starts, characterEndTimes: starts.map { $0 + 0.1 })
 		let encoder = JSONEncoder()
 		let json = try JSONSerialization.jsonObject(with: encoder.encode(alignment))
-		let sidecar = directory.appendingPathComponent("audio/host.alignment.json")
+		let sidecar = directory.appendingPathComponent("audio/host.mp3.alignment.json")
 		try FileManager.default.createDirectory(at: sidecar.deletingLastPathComponent(), withIntermediateDirectories: true)
 		try JSONSerialization.data(withJSONObject: ["alignment": json]).write(to: sidecar)
 
