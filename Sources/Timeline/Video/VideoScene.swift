@@ -245,7 +245,7 @@ extension VideoScene {
 	/// The bars show this many dB below the loudest moment of any speaker.
 	static let meterRange = 30.0
 	/// How fast a bar falls, in dB per second; it rises at once.
-	static let meterRelease = 30.0
+	static let meterRelease = 60.0
 
 	/// Lays out a project's frames.
 	///
@@ -550,6 +550,13 @@ extension VideoScene {
 	/// by ``meterRelease`` dB per second.
 	static func levelsPerFrame(keys: [String?], project: Project, plan: MixPlan, levels: TrackLevels, fps: Int, frameCount: Int) -> [[Float]] {
 		let interval = levels.interval
+		/// The recorded value a time falls in. A time a rounding error away from a
+		/// boundary (0.3 / 0.01 is 29.999…) counts as on it.
+		func value(at seconds: Double, rounding rule: FloatingPointRoundingRule) -> Int {
+			let position = seconds / interval
+			let nearest = position.rounded()
+			return Int(abs(position - nearest) < 1e-6 ? nearest : position.rounded(rule))
+		}
 		var decibels: [[Double]] = []
 		for key in keys {
 			var frames = [Double](repeating: -.infinity, count: frameCount)
@@ -558,8 +565,8 @@ extension VideoScene {
 			// When each of the speaker's tracks carries them, in recorded values.
 			var spans: [Int: [Range<Int>]] = [:]
 			for placement in plan.placements where sameSpeaker(audioSpeaker(of: placement, in: project), key) {
-				let first = Int(Double(placement.timelineStart) / plan.sampleRate / interval)
-				let last = Int((Double(placement.timelineEnd) / plan.sampleRate / interval).rounded(.up))
+				let first = value(at: Double(placement.timelineStart) / plan.sampleRate, rounding: .down)
+				let last = value(at: Double(placement.timelineEnd) / plan.sampleRate, rounding: .up)
 				spans[placement.trackIndex, default: []].append(first..<max(first, last))
 			}
 			var power: [Double] = []
@@ -580,9 +587,9 @@ extension VideoScene {
 			}
 			guard !power.isEmpty else { continue }
 			for frame in 0..<frameCount {
-				let first = Int(Double(frame) / Double(fps) / interval)
+				let first = value(at: Double(frame) / Double(fps), rounding: .down)
 				guard first < power.count else { break }
-				let last = min(power.count, max(first + 1, Int((Double(frame + 1) / Double(fps) / interval).rounded(.up))))
+				let last = min(power.count, max(first + 1, value(at: Double(frame + 1) / Double(fps), rounding: .up)))
 				let mean = power[first..<last].reduce(0, +) / Double(last - first)
 				if mean > 0 {
 					frames[frame] = 10 * log10(mean)

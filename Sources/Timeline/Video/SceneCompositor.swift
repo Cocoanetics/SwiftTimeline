@@ -35,6 +35,8 @@ final class SceneInstruction: NSObject, AVVideoCompositionInstructionProtocol, S
 /// output buffer from the request's render context, so requests can run on any queue.
 final class SceneCompositor: NSObject, AVVideoCompositing, Sendable {
 	let sourcePixelBufferAttributes: [String: any Sendable]? = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+	// The name is AVVideoCompositing's requirement, longer than the identifier limit.
+	// swiftlint:disable:next identifier_name
 	let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
 
 	func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
