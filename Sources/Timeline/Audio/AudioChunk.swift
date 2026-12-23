@@ -64,6 +64,11 @@ public struct AudioChunk: Sendable, Equatable {
 /// Every chunk has the channel count and sample rate the sink was created with.
 public protocol AudioSink: AnyObject {
 	/// Appends a chunk.
+	///
+	/// A write may block its thread until the encoder takes more data (the `.m4a`
+	/// writer does), so ``MixRenderer`` and ``Mastering`` write from a dispatch
+	/// queue of their own, outside any task, rather than from Swift's cooperative
+	/// thread pool.
 	func write(_ chunk: AudioChunk) throws
 	/// Completes the file. No writes may follow.
 	func finish() async throws

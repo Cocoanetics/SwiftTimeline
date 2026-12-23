@@ -13,7 +13,9 @@ import Foundation
 /// Video clips go into an `AVMutableComposition`. An `AVVideoComposition` with a
 /// custom compositor draws every frame with Core Graphics;
 /// `AVAssetReaderVideoCompositionOutput` pulls the frames and `AVAssetWriter`
-/// encodes them together with the soundtrack.
+/// encodes them together with the soundtrack. Pulling a frame blocks its thread,
+/// so that loop runs on a dispatch queue of the render's own, never on a thread
+/// of Swift's cooperative pool.
 public final class VideoRenderer {
 	public let project: Project
 	/// The mix plan: where every clip's sound plays.
@@ -192,13 +194,17 @@ public final class VideoRenderer {
 			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "cannot start writing")
 		}
 		writer.startSession(atSourceTime: .zero)
-		let written: (frames: Int, audioEnd: CMTime)
-		do {
-			written = try await Self.interleave(reader: reader, video: videoOutput, videoInput: videoInput, soundtrack: soundtrackInput, writer: writer, url: url)
-		} catch {
-			reader.cancelReading()
-			writer.cancelWriting()
-			throw error
+		// Reading a frame blocks until the compositor has drawn it, and cancelling
+		// until the reader and writer have stopped: on a queue of the render's own
+		// (``BlockingWork``).
+		let written = try await BlockingWork.run("video") { [soundtrackInput] cancellation in
+			do {
+				return try Self.interleave(reader: reader, video: videoOutput, videoInput: videoInput, soundtrack: soundtrackInput, writer: writer, url: url, cancellation: cancellation)
+			} catch {
+				reader.cancelReading()
+				writer.cancelWriting()
+				throw error
+			}
 		}
 		writer.endSession(atSourceTime: CMTimeMaximum(videoDuration, written.audioEnd))
 		await writer.finishWriting()
@@ -350,16 +356,19 @@ public final class VideoRenderer {
 	/// Feeds the writer frames and soundtrack in time order, whichever input is
 	/// ready (the writer interleaves the tracks and holds back one that runs ahead).
 	///
-	/// Stops with `CancellationError` when the task is cancelled; while the writer
-	/// is busy it sleeps instead of holding its thread.
+	/// It blocks its thread: reading a frame waits for the compositor, and while
+	/// the writer is busy it sleeps. ``render(to:soundtrack:format:audioBitrate:metadata:)``
+	/// runs it off the cooperative pool. Stops with `CancellationError` once the
+	/// task is cancelled.
 	private static func interleave(
 		reader: AVAssetReader,
 		video: AVAssetReaderVideoCompositionOutput,
 		videoInput: AVAssetWriterInput,
 		soundtrack: (input: AVAssetWriterInput, format: CMAudioFormatDescription, reader: AudioFileReader)?,
 		writer: AVAssetWriter,
-		url: URL
-	) async throws -> (frames: Int, audioEnd: CMTime) {
+		url: URL,
+		cancellation: BlockingWork.Cancellation
+	) throws -> (frames: Int, audioEnd: CMTime) {
 		func nextFrame() throws -> CMSampleBuffer? {
 			if let frame = video.copyNextSampleBuffer() {
 				return frame
@@ -385,7 +394,7 @@ public final class VideoRenderer {
 		let sampleRate = soundtrack?.reader.sampleRate ?? 48000
 		var lastProgress = Date()
 		while frame != nil || chunk != nil {
-			try Task.checkCancellation()
+			try cancellation.check()
 			let frameTime = frame.map { CMSampleBufferGetPresentationTimeStamp($0).seconds } ?? .infinity
 			let audioTime = chunk == nil ? .infinity : Double(audioFrames) / sampleRate
 			var appended = false
@@ -417,7 +426,7 @@ public final class VideoRenderer {
 			if Date().timeIntervalSince(lastProgress) > 60 {
 				throw TimelineError.writeFailed(url, underlying: "the writer stopped accepting data")
 			}
-			try await Task.sleep(nanoseconds: 1_000_000)
+			Thread.sleep(forTimeInterval: 0.001)
 		}
 		return (frames, CMTime(value: audioFrames, timescale: CMTimeScale(sampleRate.rounded())))
 	}

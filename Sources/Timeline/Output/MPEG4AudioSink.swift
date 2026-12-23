@@ -96,7 +96,12 @@ final class MPEG4AudioSink: AudioSink {
 
 	func finish() async throws {
 		audioInput.markAsFinished()
-		try appendChapters(waiting: true)
+		if !pendingChapters.isEmpty {
+			// Waiting for the chapter input blocks: on a queue of its own (``BlockingWork``).
+			try await BlockingWork.run("m4a") { _ in
+				try self.appendChapters(waiting: true)
+			}
+		}
 		writer.endSession(atSourceTime: CMTime(value: framesWritten, timescale: CMTimeScale(sampleRate)))
 		await writer.finishWriting()
 		if writer.status != .completed {
@@ -129,6 +134,9 @@ final class MPEG4AudioSink: AudioSink {
 		}
 	}
 
+	/// Sleeps until `input` takes more data. This blocks the thread, which is why
+	/// the mix and mastering write from a queue of their own, and ``finish()``
+	/// waits on one.
 	private func waitUntilReady(_ input: AVAssetWriterInput) throws {
 		let deadline = Date().addingTimeInterval(60)
 		while !input.isReadyForMoreMediaData {
