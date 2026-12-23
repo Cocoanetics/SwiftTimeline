@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Video render (`VideoRenderer`, `timeline render project.json -o episode.mp4 [--size 1920x1080 --fps 30]`): the speakers of each `speaker_metadata` track with their avatars, name plates and volume bars, plus image, title and video clips, over the mastered mix, as H.264 + AAC in `.mp4`, `.m4v` or `.mov`. Frames are drawn by a custom `AVVideoCompositing` compositor with Core Graphics; the same project gives the same frames.
+- Per-track RMS levels recorded while the mix renders (`TrackLevelRecorder`, `TrackLevels`, `MixRenderer.render(plan:to:levels:)`); the volume bars follow them, counted only while one of the speaker's own clips plays.
+- Optional project keys for the video: `video` (`width`, `height`, `fps`, `background`) and, on clips, `rect`, `fit`, `color` and `style` (font, size, colour, plate, alignment). `speaker_metadata` clips are speakers: avatar `file`, name in `text`, optional `speaker` to match the audio.
+- `Mastering.masterIfAudible`: masters like `master`, but returns `nil` for a silent input instead of failing. `timeline render` uses it, so a silent mix becomes the soundtrack as it is.
+
+### Changed
+- The `.m4a` writer and the movie writer share the PCM-to-`CMSampleBuffer` code.
+
+## [1.0.0] - 2026-12-15
+
+### Added
 - `Timeline` library: ClawdCast `project.json` model (read as is) with optional extensions, and a JSON Schema in `Schema/project.schema.json`.
 - Offline, deterministic mix renderer on `AVMutableComposition` + `AVAudioMix`: per-track gain, `level_db`, pan, reverb send and offset; clip gain, fades, source in-point and looping; narration kept whole under `whole_speech`.
 - EBU R128 / ITU-R BS.1770-4 meter: integrated loudness, loudness range, 4× oversampled true peak, sample peak.

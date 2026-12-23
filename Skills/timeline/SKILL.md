@@ -6,8 +6,9 @@ description: >
   of clips) into one audio file; bring audio to a loudness target such as
   -16 LUFS with a true-peak ceiling; measure integrated loudness, loudness range
   or true peak (EBU R128); export AAC .m4a or MP3 with chapters and cover art;
-  or write chapters or SRT subtitles from a project. Use it instead of ffmpeg's
-  loudnorm/ebur128 or amix on macOS.
+  render a podcast video (speaker avatars, names and volume bars over the
+  mastered audio) to MP4; or write chapters or SRT subtitles from a project.
+  Use it instead of ffmpeg's loudnorm/ebur128, amix or render scripts on macOS.
 homepage: https://github.com/Cocoanetics/SwiftTimeline
 metadata:
   openclaw:
@@ -39,6 +40,7 @@ identical input.
 | Podcast AAC with chapters + cover | `timeline master mix.wav --lufs -16 --true-peak -1 -o episode.m4a --project project.json` |
 | MP3 for stores (192k stereo) | `timeline master mix.wav --lufs -16 --true-peak -1.5 -o store.mp3 --project project.json --mp3 store` |
 | MP3 for the web (96k mono) | `timeline master mix.wav --lufs -19 --true-peak -1.5 -o web.mp3 --project project.json --mp3 web` |
+| Video: avatars, names, volume bars | `timeline render project.json -o episode.mp4 [--size 1920x1080 --fps 30] [--audio master.m4a]` |
 | Chapters | `timeline chapters project.json --format json\|txt\|ffmetadata [-o file]` |
 | Subtitles | `timeline subtitles project.json -o episode.srt [--speakers]` |
 
@@ -60,7 +62,7 @@ The output extension picks the format: `.wav`, `.aiff`, `.caf` (Apple Lossless),
   clips with `text` always play whole. `mix` prints a warning for each
   `duration`, `in` or fade it ignores; fix the timeline (move the next clip)
   instead.
-- Use `--json` on `measure`, `mix` and `master` whenever you process the result.
+- Use `--json` on `measure`, `mix`, `master` and `render` whenever you process the result.
 
 ## project.json in brief
 
@@ -83,6 +85,22 @@ The output extension picks the format: `.wav`, `.aiff`, `.caf` (Apple Lossless),
 - `volume` is a linear factor (or `"-6 dB"`); `pan` is −1…1; `reverb` is a 0…1 send.
 - `type: "speaker_metadata"` tracks are not mixed.
 - The full schema is `Schema/project.schema.json` in the repository.
+
+## Video
+
+`timeline render` mixes, masters (`--lufs`/`--true-peak`, default −16/−1) and
+draws the picture over the mix; `--audio` uses a finished soundtrack instead.
+
+- Each `speaker_metadata` clip is a speaker: avatar in `file`, name in `text`,
+  optional `"color": "#E8553D"`. Its bar follows the track of the same name, or
+  clips whose `speaker` is that name; set the speaker clip's `speaker` when the
+  display name differs from the track name. `render` warns about speakers it
+  cannot hear.
+- `image` and `title` clips take `rect` (`[x, y, width, height]`, fractions of
+  the frame from the top-left), `fit` (`cover`, `contain`, `stretch`) and, for
+  titles, `style` (`font`, `size` as a fraction of the frame height, `color`,
+  `background`, `align`). `fade_in`/`fade_out` fade them.
+- Frame size, rate and background: `"video": {"width": 1920, "height": 1080, "fps": 30, "background": "#12151C"}`.
 
 ## Troubleshooting
 

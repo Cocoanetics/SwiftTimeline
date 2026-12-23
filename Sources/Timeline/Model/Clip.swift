@@ -8,7 +8,8 @@ import Foundation
 public struct Clip: Codable, Sendable, Equatable {
 	/// What the clip is. Defaults to ``ClipKind/audio``.
 	public var kind: ClipKind
-	/// Media file path, relative to the project file.
+	/// Media file path, relative to the project file. On a `speaker_metadata`
+	/// track, the speaker's avatar image.
 	public var file: String?
 	/// Position on the timeline in seconds (before the track `offset`).
 	public var start: Double
@@ -16,7 +17,8 @@ public struct Clip: Codable, Sendable, Equatable {
 	public var duration: Double?
 	/// Clip gain.
 	public var volume: Gain
-	/// The spoken text (subtitles) or, for a title clip, the text shown.
+	/// The spoken text (subtitles); for a title clip, the text shown; on a
+	/// `speaker_metadata` track, the speaker's name.
 	public var text: String?
 	/// Extension: seconds into the source where the clip begins (source in-point).
 	public var sourceStart: Double?
@@ -28,12 +30,24 @@ public struct Clip: Codable, Sendable, Equatable {
 	public var loop: Bool?
 	/// Extension: a chapter that starts with this clip.
 	public var chapter: String?
-	/// Extension: speaker name for subtitles; defaults to the track name.
+	/// Extension: speaker name for subtitles and the video's volume bars; defaults
+	/// to the track name. On a `speaker_metadata` clip, the speaker whose audio
+	/// drives the bar, when it differs from the name in `text`.
 	public var speaker: String?
 	/// Extension: word timing for subtitles, a path to a JSON file or the alignment inline.
 	public var alignment: AlignmentSource?
 	/// Extension: an ElevenLabs take this clip's audio is generated from.
 	public var elevenLabs: ElevenLabsSource?
+	/// Extension (video): where an image, title or video clip — or a speaker's
+	/// card on a `speaker_metadata` track — sits in the frame.
+	public var rect: FrameRect?
+	/// Extension (video): how an image or video fills its `rect`. Default: `cover`.
+	public var fit: ContentFit?
+	/// Extension (video): a speaker's colour, for the volume bar, the ring around
+	/// the avatar and the name plate.
+	public var color: RGBAColor?
+	/// Extension (video): the text style of a title, or of a speaker's name plate.
+	public var style: TextStyle?
 
 	enum CodingKeys: String, CodingKey {
 		case kind = "type"
@@ -50,6 +64,10 @@ public struct Clip: Codable, Sendable, Equatable {
 		case speaker
 		case alignment
 		case elevenLabs = "elevenlabs"
+		case rect
+		case fit
+		case color
+		case style
 	}
 
 	public init(
@@ -66,7 +84,11 @@ public struct Clip: Codable, Sendable, Equatable {
 		chapter: String? = nil,
 		speaker: String? = nil,
 		alignment: AlignmentSource? = nil,
-		elevenLabs: ElevenLabsSource? = nil
+		elevenLabs: ElevenLabsSource? = nil,
+		rect: FrameRect? = nil,
+		fit: ContentFit? = nil,
+		color: RGBAColor? = nil,
+		style: TextStyle? = nil
 	) {
 		self.kind = kind
 		self.file = file
@@ -82,6 +104,10 @@ public struct Clip: Codable, Sendable, Equatable {
 		self.speaker = speaker
 		self.alignment = alignment
 		self.elevenLabs = elevenLabs
+		self.rect = rect
+		self.fit = fit
+		self.color = color
+		self.style = style
 	}
 
 	public init(from decoder: any Decoder) throws {
@@ -100,6 +126,10 @@ public struct Clip: Codable, Sendable, Equatable {
 		speaker = try container.decodeIfPresent(String.self, forKey: .speaker)
 		alignment = try container.decodeIfPresent(AlignmentSource.self, forKey: .alignment)
 		elevenLabs = try container.decodeIfPresent(ElevenLabsSource.self, forKey: .elevenLabs)
+		rect = try container.decodeIfPresent(FrameRect.self, forKey: .rect)
+		fit = try container.decodeIfPresent(ContentFit.self, forKey: .fit)
+		color = try container.decodeIfPresent(RGBAColor.self, forKey: .color)
+		style = try container.decodeIfPresent(TextStyle.self, forKey: .style)
 	}
 
 	public func encode(to encoder: any Encoder) throws {
@@ -120,6 +150,10 @@ public struct Clip: Codable, Sendable, Equatable {
 		try container.encodeIfPresent(speaker, forKey: .speaker)
 		try container.encodeIfPresent(alignment, forKey: .alignment)
 		try container.encodeIfPresent(elevenLabs, forKey: .elevenLabs)
+		try container.encodeIfPresent(rect, forKey: .rect)
+		try container.encodeIfPresent(fit, forKey: .fit)
+		try container.encodeIfPresent(color, forKey: .color)
+		try container.encodeIfPresent(style, forKey: .style)
 	}
 
 	/// Whether this clip is narration: it carries sound (audio, or a video's
@@ -151,8 +185,8 @@ public struct Clip: Codable, Sendable, Equatable {
 
 /// What a clip is.
 ///
-/// Audio clips and the sound of video clips are mixed today. Image and title
-/// clips belong to the video render and are skipped by the audio renderer.
+/// The audio renderer mixes audio clips and the sound of video clips, and skips
+/// image and title clips. The video renderer draws image, title and video clips.
 public enum ClipKind: Codable, Sendable, Hashable, RawRepresentable {
 	case audio
 	case video

@@ -175,6 +175,164 @@ struct MasterCommand: AsyncParsableCommand {
 	}
 }
 
+struct RenderCommand: AsyncParsableCommand {
+	static let configuration = CommandConfiguration(
+		commandName: "render",
+		abstract: "Render a project to a video: speaker avatars, names and volume bars over the mastered audio.",
+		discussion: """
+		The soundtrack is the project's mix mastered to --lufs/--true-peak (one gain and a true-peak limiter, \
+		as `timeline master`), unless --audio gives a finished one. The volume bars follow each speaker's tracks \
+		in the mix. The output type follows the extension: .mp4, .m4v or .mov (H.264 video, AAC audio). Size, \
+		frame rate and background default to the project's `video` settings, else 1920x1080 at 30 fps.
+		"""
+	)
+
+	/// `--size 1920x1080`.
+	struct FrameSize: ExpressibleByArgument {
+		var width: Int
+		var height: Int
+
+		init?(argument: String) {
+			let parts = argument.lowercased().split(separator: "x")
+			guard parts.count == 2, let width = Int(parts[0]), let height = Int(parts[1]) else { return nil }
+			self.width = width
+			self.height = height
+		}
+	}
+
+	/// What `--json` prints.
+	struct Report: Encodable {
+		var mix: MixReport
+		/// Absent when the soundtrack was given (--audio), silent or empty.
+		var mastering: Mastering.Report?
+		var video: VideoReport
+		/// What happened to the soundtrack, when it was not mastered.
+		var warnings: [String]
+	}
+
+	/// Swallows the mix when --audio supplies the soundtrack; only the track levels are kept.
+	final class DiscardingSink: AudioSink {
+		func write(_ chunk: AudioChunk) throws {}
+		func finish() async throws {}
+	}
+
+	@Argument(help: "The project file (ClawdCast project.json).")
+	var project: String
+
+	@Option(name: .shortAndLong, help: "Output movie (.mp4, .m4v or .mov).")
+	var output: String
+
+	@Option(name: .long, help: "Frame size as WIDTHxHEIGHT (default: video.width/height or 1920x1080).")
+	var size: FrameSize?
+
+	@Option(name: .long, help: "Frames per second (default: video.fps or 30).")
+	var fps: Int?
+
+	// `.unconditional`: negative values (`--lufs -20`) are values, not flags.
+	@Option(name: .long, parsing: .unconditional, help: "Soundtrack loudness target in LUFS.")
+	var lufs: Double = -16
+
+	@Option(name: .long, parsing: .unconditional, help: "Soundtrack true-peak ceiling in dBTP.")
+	var truePeak: Double = -1
+
+	@Option(name: .long, help: "Use this audio file as the soundtrack, as is, instead of mastering the mix.")
+	var audio: String?
+
+	@Option(name: .long, help: "AAC bitrate in kbps (default 160 stereo / 96 mono).")
+	var bitrate: Int?
+
+	@Flag(name: .long, help: "Print the render report as JSON.")
+	var json = false
+
+	func run() async throws {
+		let projectURL = URL(fileURLWithPath: project)
+		let project = try Project.load(contentsOf: projectURL)
+		var format = VideoFormat(project: project)
+		if let size {
+			format.width = size.width
+			format.height = size.height
+		}
+		if let fps {
+			format.fps = fps
+		}
+		try format.validate()
+		let outputURL = URL(fileURLWithPath: output)
+		_ = try VideoRenderer.fileType(for: outputURL)
+		let soundtrackURL = audio.map(URL.init(fileURLWithPath:))
+		let settings = Mastering.Settings(targetLoudness: lufs, truePeakCeiling: truePeak)
+		if soundtrackURL == nil {
+			try settings.validate()
+		}
+
+		let renderer = MixRenderer(project: project)
+		let plan = try await renderer.plan()
+		// Avatars, images and video clips are inputs as well as the sound sources.
+		let pictures = project.tracks.flatMap { track in
+			track.clips.compactMap { clip in
+				clip.file.flatMap { file in
+					!file.isEmpty && (track.kind == .speakerMetadata || clip.kind == .image || clip.kind == .video) ? project.resolve(file) : nil
+				}
+			}
+		}
+		try AudioOutput.checkNotOverwriting(outputURL, inputs: plan.placements.map(\.url) + pictures + [projectURL] + [soundtrackURL].compactMap { $0 })
+
+		let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-render-\(UUID().uuidString)", isDirectory: true)
+		try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: scratch) }
+		let levels = TrackLevelRecorder()
+		let mix: MixReport
+		var mastering: Mastering.Report?
+		var notes: [String] = []
+		var soundtrack = soundtrackURL
+		if soundtrackURL != nil {
+			mix = try await renderer.render(plan: plan, to: DiscardingSink(), levels: levels)
+		} else {
+			// 32-bit float keeps a mix that peaks above 0 dBFS intact for mastering.
+			let mixURL = scratch.appendingPathComponent("mix.wav")
+			let float = AudioOutputOptions(bitDepth: 32)
+			mix = try await renderer.render(plan: plan, levels: levels) { sampleRate, channels in
+				try AudioOutput.makeSink(url: mixURL, sampleRate: sampleRate, channelCount: channels, options: float)
+			}
+			if !plan.placements.isEmpty {
+				let masterURL = scratch.appendingPathComponent("master.wav")
+				mastering = try await Mastering.masterIfAudible(input: mixURL, settings: settings) { sampleRate, channels in
+					try AudioOutput.makeSink(url: masterURL, sampleRate: sampleRate, channelCount: channels, options: float)
+				}
+				if mastering != nil {
+					soundtrack = masterURL
+				} else {
+					// No gain brings silence to a target: the silent mix is the soundtrack.
+					soundtrack = mixURL
+					notes.append("the mix is silent (no loudness above the −70 LUFS gate); the soundtrack is not mastered")
+				}
+			}
+		}
+
+		let video = VideoRenderer(project: project, plan: plan, levels: levels.levels)
+		let report = try await video.render(
+			to: outputURL,
+			soundtrack: soundtrack,
+			format: format,
+			audioBitrate: bitrate.map { $0 * 1000 },
+			metadata: try OutputMetadata(project: project, duration: plan.duration)
+		)
+		if json {
+			try printJSON(Report(mix: mix, mastering: mastering, video: report, warnings: notes))
+		} else {
+			for warning in mix.warnings + notes + report.warnings {
+				warn(warning)
+			}
+			let speakers = report.speakers == 1 ? "1 speaker" : "\(report.speakers) speakers"
+			print("\(outputURL.lastPathComponent): \(report.width)x\(report.height), \(report.fps) fps, \(report.frames) frames, \(String(format: "%.3f", report.duration)) s, \(speakers)")
+			if let mastering {
+				print("Soundtrack: \(formatted(mastering.output.integratedLoudness, "LUFS")), true peak \(formatted(mastering.output.truePeak, "dBTP")) before AAC encoding")
+			} else if soundtrack == nil {
+				print("No soundtrack: the project has no audio clips.")
+			}
+		}
+	}
+}
+
 struct ChaptersCommand: AsyncParsableCommand {
 	static let configuration = CommandConfiguration(
 		commandName: "chapters",

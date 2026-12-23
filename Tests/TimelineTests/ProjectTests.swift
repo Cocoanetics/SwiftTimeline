@@ -141,7 +141,10 @@ struct ProjectTests {
 		let object = try JSONSerialization.jsonObject(with: Data(contentsOf: schemaURL)) as? [String: Any]
 		let text = try String(contentsOf: schemaURL, encoding: .utf8)
 		#expect(object?["$schema"] != nil)
-		for key in ["master", "tracks", "clips", "policy", "whole_speech", "alignment_audio_edits", "silence_removal", "time_stretch", "speaker_metadata", "level_db", "chapters", "cover", "elevenlabs"] {
+		for key in [
+			"master", "tracks", "clips", "policy", "whole_speech", "alignment_audio_edits", "silence_removal", "time_stretch", "speaker_metadata",
+			"level_db", "chapters", "cover", "elevenlabs", "video", "rect", "fit", "color", "style", "background"
+		] {
 			#expect(text.contains("\"\(key)\""), "schema lacks \(key)")
 		}
 	}

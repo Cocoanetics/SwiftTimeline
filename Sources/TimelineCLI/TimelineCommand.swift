@@ -7,12 +7,13 @@ import TimelineMP3
 struct TimelineCommand: AsyncParsableCommand {
 	static let configuration = CommandConfiguration(
 		commandName: "timeline",
-		abstract: "Render, measure and master audio from a JSON timeline (ClawdCast project.json).",
+		abstract: "Render, measure and master audio, and render video, from a JSON timeline (ClawdCast project.json).",
 		version: timelineVersion,
 		subcommands: [
 			MixCommand.self,
 			MeasureCommand.self,
 			MasterCommand.self,
+			RenderCommand.self,
 			ChaptersCommand.self,
 			SubtitlesCommand.self
 		]

@@ -44,33 +44,7 @@ final class MPEG4AudioSink: AudioSink {
 		audioInput.expectsMediaDataInRealTime = false
 		Self.tagLanguage(audioInput, metadata.metadata?.language)
 		writer.add(audioInput)
-
-		var asbd = AudioStreamBasicDescription(
-			mSampleRate: sampleRate,
-			mFormatID: kAudioFormatLinearPCM,
-			mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-			mBytesPerPacket: UInt32(4 * channelCount),
-			mFramesPerPacket: 1,
-			mBytesPerFrame: UInt32(4 * channelCount),
-			mChannelsPerFrame: UInt32(channelCount),
-			mBitsPerChannel: 32,
-			mReserved: 0
-		)
-		var description: CMAudioFormatDescription?
-		CMAudioFormatDescriptionCreate(
-			allocator: nil,
-			asbd: &asbd,
-			layoutSize: 0,
-			layout: nil,
-			magicCookieSize: 0,
-			magicCookie: nil,
-			extensions: nil,
-			formatDescriptionOut: &description
-		)
-		guard let description else {
-			throw TimelineError.writeFailed(url, underlying: "cannot describe the PCM input")
-		}
-		formatDescription = description
+		formatDescription = try PCMSampleBuffer.formatDescription(sampleRate: sampleRate, channelCount: channelCount, url: url)
 
 		writer.metadata = Self.metadataItems(metadata)
 
@@ -111,43 +85,7 @@ final class MPEG4AudioSink: AudioSink {
 	func write(_ chunk: AudioChunk) throws {
 		let frames = chunk.frameCount
 		guard frames > 0 else { return }
-		let interleaved = chunk.interleaved()
-		let byteCount = interleaved.count * MemoryLayout<Float>.size
-
-		var blockBuffer: CMBlockBuffer?
-		var status = CMBlockBufferCreateWithMemoryBlock(
-			allocator: kCFAllocatorDefault,
-			memoryBlock: nil,
-			blockLength: byteCount,
-			blockAllocator: kCFAllocatorDefault,
-			customBlockSource: nil,
-			offsetToData: 0,
-			dataLength: byteCount,
-			flags: 0,
-			blockBufferOut: &blockBuffer
-		)
-		guard status == noErr, let blockBuffer else {
-			throw TimelineError.writeFailed(url, underlying: "cannot allocate a sample buffer (\(status))")
-		}
-		status = interleaved.withUnsafeBytes { bytes in
-			CMBlockBufferReplaceDataBytes(with: bytes.baseAddress!, blockBuffer: blockBuffer, offsetIntoDestination: 0, dataLength: byteCount)
-		}
-		guard status == noErr else {
-			throw TimelineError.writeFailed(url, underlying: "cannot fill a sample buffer (\(status))")
-		}
-		var sampleBuffer: CMSampleBuffer?
-		status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-			allocator: kCFAllocatorDefault,
-			dataBuffer: blockBuffer,
-			formatDescription: formatDescription,
-			sampleCount: frames,
-			presentationTimeStamp: CMTime(value: framesWritten, timescale: CMTimeScale(sampleRate)),
-			packetDescriptions: nil,
-			sampleBufferOut: &sampleBuffer
-		)
-		guard status == noErr, let sampleBuffer else {
-			throw TimelineError.writeFailed(url, underlying: "cannot create a sample buffer (\(status))")
-		}
+		let sampleBuffer = try PCMSampleBuffer.make(chunk, format: formatDescription, at: framesWritten, sampleRate: sampleRate, url: url)
 		try waitUntilReady(audioInput)
 		guard audioInput.append(sampleBuffer) else {
 			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "the AAC encoder rejected audio")

@@ -32,9 +32,42 @@
     "cover": {
       "description": "Extension: cover art (JPEG or PNG) for .m4a and .mp3.",
       "type": "string"
+    },
+    "video": {
+      "description": "Extension: the frame of the video render (`timeline render`); its --size and --fps override these.",
+      "type": "object",
+      "properties": {
+        "width": { "type": "integer", "minimum": 16, "maximum": 8192, "description": "Frame width in pixels, even (default 1920). H.264 takes frames up to 8192×4320 (139,264 macroblocks)." },
+        "height": { "type": "integer", "minimum": 16, "maximum": 8192, "description": "Frame height in pixels, even (default 1080). H.264 takes frames up to 8192×4320 (139,264 macroblocks)." },
+        "fps": { "type": "integer", "minimum": 1, "maximum": 120, "description": "Frames per second (default 30)." },
+        "background": { "$ref": "#/$defs/color", "description": "Background colour (default #12151C)." }
+      }
     }
   },
   "$defs": {
+    "color": {
+      "description": "Extension: an sRGB colour, #RRGGBB or #RRGGBBAA (also #RGB, #RGBA).",
+      "type": "string",
+      "pattern": "^\\s*#?([0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})\\s*$"
+    },
+    "rect": {
+      "description": "Extension: [x, y, width, height] in fractions of the frame, from the top-left corner. [0, 0, 1, 1] is the whole frame.",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "text_style": {
+      "description": "Extension: how a title's text or a speaker's name plate is drawn.",
+      "type": "object",
+      "properties": {
+        "font": { "type": "string", "description": "Font name (PostScript or family). Default: the bold system font." },
+        "size": { "type": "number", "exclusiveMinimum": 0, "description": "Font size as a fraction of the frame height (0.05 = 54 px at 1080p)." },
+        "color": { "$ref": "#/$defs/color", "description": "Text colour. Default: white, or black on a light plate." },
+        "background": { "$ref": "#/$defs/color", "description": "Plate behind the text. Default: none for titles, the speaker colour for name plates." },
+        "align": { "enum": ["left", "center", "right"], "description": "Default: center." }
+      }
+    },
     "gain": {
       "description": "A linear factor (ClawdCast: 1.0 = unity) or, as an extension, a decibel string such as \"-6 dB\".",
       "oneOf": [
@@ -72,9 +105,9 @@
     "track": {
       "type": "object",
       "properties": {
-        "name": { "type": "string", "description": "Track name; also the speaker name for subtitles." },
+        "name": { "type": "string", "description": "Track name; also the speaker name for subtitles and the video's volume bars." },
         "type": {
-          "description": "What the track carries. Omitted = audio. `speaker_metadata` (ClawdCast) is never mixed. Extensions: speech, music, effects; video (its sound is mixed), image and title (visual only, for the video render).",
+          "description": "What the track carries. Omitted = audio. `speaker_metadata` (ClawdCast) is never mixed: each of its clips is a speaker the video render shows (avatar `file`, name in `text`, `color`, `style`, optional `rect`). Extensions: speech, music, effects; video (its sound is mixed), image and title (visual only, for the video render). The video render draws tracks in order, later ones on top.",
           "type": "string",
           "examples": ["speaker_metadata", "speech", "music", "effects", "video", "image", "title"]
         },
@@ -93,21 +126,25 @@
       "type": "object",
       "properties": {
         "type": {
-          "description": "Extension: audio (default), video (sound is mixed), image or title (visual only).",
+          "description": "Extension: audio (default), video (sound is mixed, picture drawn in the video render), image or title (visual only).",
           "type": "string",
           "examples": ["audio", "video", "image", "title"]
         },
-        "file": { "type": "string", "description": "Media file." },
+        "file": { "type": "string", "description": "Media file. On a speaker_metadata track, the speaker's avatar (PNG or JPEG); without it the avatar shows the initials." },
         "start": { "type": "number", "description": "Position on the timeline (before the track offset)." },
-        "duration": { "type": "number", "minimum": 0, "description": "Length on the timeline; ignored for narration under whole_speech." },
+        "duration": { "type": "number", "minimum": 0, "description": "Length on the timeline; ignored for narration under whole_speech. Image, title and speaker clips without it stay until the end." },
         "volume": { "$ref": "#/$defs/gain" },
-        "text": { "type": "string", "description": "Spoken text (subtitles), or the text of a title clip. A clip with text is narration." },
+        "text": { "type": "string", "description": "Spoken text (subtitles), the text of a title clip, or a speaker's name on a speaker_metadata track. An audio or video clip with text is narration." },
         "in": { "type": "number", "minimum": 0, "description": "Extension: seconds into the source where playback starts." },
-        "fade_in": { "type": "number", "minimum": 0, "description": "Extension: fade-in seconds (never on protected narration)." },
-        "fade_out": { "type": "number", "minimum": 0, "description": "Extension: fade-out seconds (never on protected narration)." },
+        "fade_in": { "type": "number", "minimum": 0, "description": "Extension: fade-in seconds (never on protected narration). On image, title and video clips, an opacity fade." },
+        "fade_out": { "type": "number", "minimum": 0, "description": "Extension: fade-out seconds (never on protected narration). On image, title and video clips, an opacity fade." },
         "loop": { "type": "boolean", "description": "Extension: repeat the source to fill `duration`." },
         "chapter": { "type": "string", "description": "Extension: a chapter starting with this clip." },
-        "speaker": { "type": "string", "description": "Extension: speaker for subtitles (default: track name)." },
+        "speaker": { "type": "string", "description": "Extension: speaker for subtitles and the video's volume bars (default: track name). On a speaker_metadata clip: whose audio drives the bar (default: its text)." },
+        "rect": { "$ref": "#/$defs/rect", "description": "Extension (video): where an image, title or video clip sits (default: the whole frame for images and video, the lower band for titles), or a speaker's card (default: laid out in a row)." },
+        "fit": { "enum": ["cover", "contain", "stretch"], "description": "Extension (video): how an image or video fills its rect. Default: cover." },
+        "color": { "$ref": "#/$defs/color", "description": "Extension (video): a speaker's colour, for the volume bar, the ring around the avatar and the name plate. Default: from a fixed palette." },
+        "style": { "$ref": "#/$defs/text_style", "description": "Extension (video): the text style of a title clip or a speaker's name plate." },
         "alignment": {
           "description": "Extension: character timing (ElevenLabs with-timestamps format), as a JSON file path or inline. Times are relative to the start of the clip's audio.",
           "oneOf": [
