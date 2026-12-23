@@ -5,8 +5,8 @@ import Foundation
 ///
 /// The ClawdCast keys (`master`, `tracks`, `clips`, `policy`) keep their meaning.
 /// Everything SwiftTimeline adds — music-bed levels, fades, chapters, cover art,
-/// metadata, typed visual clips — is an optional key, so an existing ClawdCast
-/// project decodes and renders unchanged. Unknown keys are ignored.
+/// metadata, typed visual clips and the video layout — is an optional key, so an
+/// existing ClawdCast project decodes and renders unchanged. Unknown keys are ignored.
 ///
 /// The JSON Schema is `Schema/project.schema.json` in the repository.
 public struct Project: Codable, Sendable, Equatable {
@@ -22,6 +22,8 @@ public struct Project: Codable, Sendable, Equatable {
 	public var chapters: [Chapter]?
 	/// Extension: cover art image path (JPEG or PNG), relative to the project file.
 	public var cover: String?
+	/// Extension: the video frame — size, frame rate, background.
+	public var video: VideoSettings?
 
 	/// The directory relative paths are resolved against. Not part of the JSON.
 	public var baseURL: URL?
@@ -33,6 +35,7 @@ public struct Project: Codable, Sendable, Equatable {
 		case metadata
 		case chapters
 		case cover
+		case video
 	}
 
 	public init(
@@ -42,6 +45,7 @@ public struct Project: Codable, Sendable, Equatable {
 		metadata: Metadata? = nil,
 		chapters: [Chapter]? = nil,
 		cover: String? = nil,
+		video: VideoSettings? = nil,
 		baseURL: URL? = nil
 	) {
 		self.master = master
@@ -50,6 +54,7 @@ public struct Project: Codable, Sendable, Equatable {
 		self.metadata = metadata
 		self.chapters = chapters
 		self.cover = cover
+		self.video = video
 		self.baseURL = baseURL
 	}
 
@@ -61,6 +66,7 @@ public struct Project: Codable, Sendable, Equatable {
 		metadata = try container.decodeIfPresent(Metadata.self, forKey: .metadata)
 		chapters = try container.decodeIfPresent([Chapter].self, forKey: .chapters)
 		cover = try container.decodeIfPresent(String.self, forKey: .cover)
+		video = try container.decodeIfPresent(VideoSettings.self, forKey: .video)
 		baseURL = nil
 	}
 
