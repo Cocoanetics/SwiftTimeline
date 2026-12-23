@@ -15,6 +15,9 @@ import PackageDescription
 // It sits behind the `ElevenLabs` trait, which is off by default, so the default
 // build never compiles against SwiftElevenLabs. Enable it with
 // `swift build --traits ElevenLabs` (or `traits: ["ElevenLabs"]` on the dependency).
+// SwiftPM prunes a dependency that only trait-gated targets use, so with the
+// trait off it is never fetched. Keep it out of `Package.resolved`: a pin there
+// would make every default build fetch it anyway.
 let package = Package(
 	name: "SwiftTimeline",
 	platforms: [

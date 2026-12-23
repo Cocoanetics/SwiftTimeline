@@ -1,5 +1,5 @@
 {
-  "originHash" : "4245907378692051f1916a4dd4ab60dd80a1859be15f51f0746cde12942a9f0e",
+  "originHash" : "f56fdab6f9c19cce61b8e5bea4a31b8d154ae168ebcb2f74115fb419522b7f20",
   "pins" : [
     {
       "identity" : "swift-argument-parser",
@@ -8,15 +8,6 @@
       "state" : {
         "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
         "version" : "1.8.2"
-      }
-    },
-    {
-      "identity" : "swiftelevenlabs",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Cocoanetics/SwiftElevenLabs",
-      "state" : {
-        "revision" : "88f475f38fee0f0b00b16d2ea51c58173924813d",
-        "version" : "1.0.0"
       }
     }
   ],
