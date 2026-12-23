@@ -4,7 +4,7 @@
 - **Format compatibility**: `project.json` is ClawdCast's format. ClawdCast keys (`master.volume`; `tracks[]` `name`/`type`/`volume`/`pan`/`reverb`/`offset`; `clips[]` `file`/`start`/`duration`/`volume`/`text`; `policy`) keep their meaning. New keys are optional extensions, documented in `Schema/project.schema.json` and the README table. Never make an existing ClawdCast project fail to decode.
 - **whole_speech**: narration (clips with `text`, or an ElevenLabs take) is never cropped, split, faded or stretched when `policy.whole_speech` is on. `MixPlan.make` enforces this and records a warning for each override.
 - **Determinism**: the mix and the PCM writers must give byte-identical output for the same inputs. No timestamps, unseeded randomness or encoder strings in WAV/AIFF.
-- **General AV model**: track and clip kinds include `video`, `image` and `title` for the coming video render. Don't add API that assumes every clip is audio.
+- **General AV model**: track and clip kinds include `video`, `image` and `title`, drawn by the video render (`VideoRenderer`). Don't add API that assumes every clip is audio.
 - **Dependencies**: no hard non-Apple dependencies apart from swift-argument-parser (CLI only). LAME is `dlopen`ed by `TimelineMP3`. SwiftElevenLabs integration goes in its own optional target.
 - **Concurrency**: prefer `async`/`await`. AVFoundation objects stay inside one task; don't send them across isolation boundaries.
 - **Unit Testing**: use Swift Testing only. Tests generate their own signals; don't commit binary audio fixtures.

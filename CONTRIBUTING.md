@@ -19,7 +19,7 @@ The tests make their own signals, so they need no fixtures from outside the repo
 - **Format compatibility.** `project.json` is ClawdCast's format. ClawdCast keys keep their meaning. Anything new is an optional key, documented in `Schema/project.schema.json` and in the README.
 - **Narration is sacred.** With `policy.whole_speech`, clips that carry `text` are never cropped, split, faded or stretched. Don't add a code path that changes that.
 - **Deterministic output.** The same project and media must produce the same samples, and the same bytes for WAV/AIFF. No timestamps, random seeds or encoder strings in the PCM writers.
-- **Not audio-only.** The model has visual track and clip kinds for the coming video render. Don't add API that assumes every clip is audio.
+- **Not audio-only.** The model has visual track and clip kinds, drawn by the video render. Don't add API that assumes every clip is audio.
 - **No hard dependencies.** LAME is loaded at run time; SwiftElevenLabs will sit behind its own target. The default build has no non-Apple dependencies apart from swift-argument-parser for the CLI.
 - **Style.** Tabs (see `.editorconfig`), `swiftlint lint --strict` clean, Swift Testing only (no XCTest).
 

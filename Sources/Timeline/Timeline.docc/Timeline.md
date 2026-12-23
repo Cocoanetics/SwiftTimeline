@@ -1,6 +1,6 @@
 # ``Timeline``
 
-Render, measure and master audio from a JSON timeline with AVFoundation.
+Render, measure and master audio, and render video, from a JSON timeline with AVFoundation.
 
 ## Overview
 
@@ -16,8 +16,12 @@ one gain and a ``TruePeakLimiter``. ``ChapterMarkers`` and ``Subtitles`` export
 chapters and SRT/WebVTT from the same project.
 
 The model is not audio-only: ``TrackKind`` and ``ClipKind`` include video, image
-and title kinds for the video renderer to come. The audio renderer mixes the
-sound of video clips and skips the purely visual ones.
+and title kinds. The audio renderer mixes the sound of video clips and skips the
+purely visual ones. ``VideoRenderer`` draws the picture — each speaker of a
+`speaker_metadata` track with avatar, name plate and volume bar, plus image,
+title and video clips — over a soundtrack into an MP4, through an
+`AVVideoComposition` with a custom compositor. The bars follow the
+``TrackLevels`` that a ``TrackLevelRecorder`` records while the mix renders.
 
 ## Topics
 
@@ -42,8 +46,21 @@ sound of video clips and skips the purely visual ones.
 - ``MixRenderer``
 - ``MixPlan``
 - ``MixReport``
+- ``TrackLevelRecorder``
+- ``TrackLevels``
 - ``ClipSourceResolver``
 - ``FileClipSourceResolver``
+
+### Video
+
+- ``VideoRenderer``
+- ``VideoFormat``
+- ``VideoReport``
+- ``VideoSettings``
+- ``FrameRect``
+- ``ContentFit``
+- ``TextStyle``
+- ``RGBAColor``
 
 ### Loudness and mastering
 
