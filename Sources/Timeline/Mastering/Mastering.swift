@@ -149,6 +149,8 @@ public enum Mastering {
 				}
 				let overshoot = output.truePeak - settings.truePeakCeiling
 				if overshoot <= 0.02 || passes == 4 {
+					// Cancelled in the last block. A sink of an app's own may not look for that.
+					try Task.checkCancellation()
 					try await sink.finish()
 					return Report(
 						input: inputMeasurement,
@@ -238,6 +240,7 @@ public enum Mastering {
 			}
 			try emit(limiter.process(chunk))
 		}
+		try cancellation.check()
 		try emit(limiter.flush())
 		return (meter.result(), limiter.maximumGainReduction)
 	}

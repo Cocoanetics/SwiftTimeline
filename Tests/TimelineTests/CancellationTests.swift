@@ -170,6 +170,23 @@ struct CancellationTests {
 		#expect(log.isCleanedUp)
 	}
 
+	/// The memory sink finishes whether its task was cancelled or not, as a sink of an app's own may.
+	@Test("A mix cancelled in its last block does not finish its sink")
+	func lastBlock() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		// Its only block.
+		let project = try project(seconds: 0.05, in: directory)
+		let log = SinkLog()
+		let result = await result { cancel in
+			try await MixRenderer(project: project).render { _, channels in
+				HookedSink(MemoryAudioSink(channelCount: channels), log: log, whileWriting: cancel)
+			}
+		}
+		#expect(throws: CancellationError.self) { try result.get() }
+		#expect(log.calls == [.write, .cancel])
+	}
+
 	@Test("A mix that fails leaves the file that was there", arguments: OutputTests.files)
 	func failure(name: String) async throws {
 		let directory = try Signals.temporaryDirectory()
@@ -245,6 +262,26 @@ struct CancellationTests {
 		#expect(log.calls == [.write, .cancel])
 		#expect(try destination.isUntouched())
 		#expect(log.isCleanedUp)
+	}
+
+	/// One block, then the limiter's tail.
+	@Test("A mastering run cancelled in its last block, or in the tail, does not finish its sink", arguments: [1, 2])
+	func lastMasteringBlock(write: Int) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let input = try Signals.writeWAV(Signals.programme(seconds: 1), to: directory.appendingPathComponent("in.wav"))
+		let log = SinkLog()
+		let result = await result { cancel in
+			try await Mastering.master(input: input, settings: Mastering.Settings()) { _, channels in
+				HookedSink(MemoryAudioSink(channelCount: channels), log: log, whileWriting: {
+					if log.calls.count == write {
+						cancel()
+					}
+				})
+			}
+		}
+		#expect(throws: CancellationError.self) { try result.get() }
+		#expect(log.calls == Array(repeating: .write, count: write) + [.cancel])
 	}
 
 	@Test("A mastering run that fails leaves the file that was there")

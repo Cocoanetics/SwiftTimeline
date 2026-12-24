@@ -69,7 +69,8 @@ public protocol AudioSink: AnyObject {
 	/// writer does), so ``MixRenderer`` and ``Mastering`` write from a dispatch
 	/// queue of their own, outside any task, rather than from Swift's cooperative
 	/// thread pool. `Task.checkCancellation()` therefore never throws in here; the
-	/// render itself checks before every block whether its task was cancelled.
+	/// render itself checks before every block, and before it finishes the sink,
+	/// whether its task was cancelled.
 	func write(_ chunk: AudioChunk) throws
 	/// Completes the file. No writes may follow.
 	///

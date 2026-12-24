@@ -124,6 +124,8 @@ public final class MixRenderer {
 		let peak: Float
 		do {
 			peak = try await writeMix(plan, to: sink, levels: levels)
+			// Cancelled in the last block. A sink of an app's own may not look for that.
+			try Task.checkCancellation()
 			try await sink.finish()
 		} catch {
 			await sink.cancel()
