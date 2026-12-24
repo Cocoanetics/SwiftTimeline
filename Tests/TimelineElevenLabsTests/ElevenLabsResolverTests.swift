@@ -105,6 +105,24 @@ struct ElevenLabsResolverTests {
 		#expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("host.wav.alignment.json").path))
 	}
 
+	@Test("Cancelling while a take is generated ends as cancelled, not as a failed request")
+	func cancelled() async throws {
+		let directory = try directory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let clip = Clip(file: "host.mp3", start: 0, text: "Hi", elevenLabs: ElevenLabsSource(voiceID: "voice"))
+		let project = project(clip, in: directory)
+		let server = try StubServer(json: nil)
+		let take = Task {
+			try await ElevenLabsClipSourceResolver(client: server.client()).resolve(clip: clip, clipIndex: 0, track: project.tracks[0], project: project)
+		}
+		_ = await server.arrivals.first { true }
+
+		take.cancel()
+
+		await #expect(throws: CancellationError.self) { try await take.value }
+		#expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+	}
+
 	@Test("Takes that cannot be generated fail before any request")
 	func refusals() async throws {
 		let directory = try directory()

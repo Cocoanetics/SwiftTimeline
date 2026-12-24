@@ -12,6 +12,10 @@ import os
 /// `isReadyForMoreMediaData` hold their thread the same way. A serial dispatch
 /// queue gets a thread of its own, however many others are blocked.
 enum BlockingWork {
+	/// The ``Cancellation`` of the work running on this thread, for a wait inside a
+	/// sink's `write(_:)`, which isn't handed it.
+	@TaskLocal static var current: Cancellation?
+
 	/// Runs `work` on a new serial queue and waits for it without holding a thread.
 	///
 	/// The task stays suspended while `work` runs, as if it had moved to another
@@ -27,7 +31,9 @@ enum BlockingWork {
 		return try await withTaskCancellationHandler {
 			try await withCheckedThrowingContinuation { continuation in
 				DispatchQueue(label: "com.cocoanetics.timeline.\(name)").async {
-					continuation.resume(with: Result { try handoff.work(cancellation) })
+					continuation.resume(with: Result {
+						try $current.withValue(cancellation) { try handoff.work(cancellation) }
+					})
 				}
 			}
 		} onCancel: {

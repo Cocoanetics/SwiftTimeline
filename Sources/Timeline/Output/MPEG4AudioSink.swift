@@ -9,8 +9,9 @@ import Foundation
 /// and tags go into the iTunes metadata (`ilst`).
 final class MPEG4AudioSink: AudioSink {
 	private let url: URL
+	let pending: PendingFile
 	private let writer: AVAssetWriter
-	private let audioInput: AVAssetWriterInput
+	let audioInput: AVAssetWriterInput
 	private let formatDescription: CMAudioFormatDescription
 	private let sampleRate: Double
 	private let channelCount: Int
@@ -24,9 +25,9 @@ final class MPEG4AudioSink: AudioSink {
 		self.url = url
 		self.sampleRate = sampleRate
 		self.channelCount = channelCount
-		try? FileManager.default.removeItem(at: url)
+		pending = try PendingFile(replacing: url)
 		do {
-			writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+			writer = try AVAssetWriter(outputURL: pending.url, fileType: .m4a)
 			writer.shouldOptimizeForNetworkUse = true
 		} catch {
 			throw TimelineError.writeFailed(url, underlying: error.localizedDescription)
@@ -114,15 +115,15 @@ final class MPEG4AudioSink: AudioSink {
 		if writer.status != .completed {
 			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "the writer did not complete")
 		}
+		try pending.commit()
 	}
 
 	func cancel() async {
 		// Waits until the writer has stopped: on a queue of its own (``BlockingWork``).
-		// The writer removes the file it created, unless that is finished, and its
-		// temporary file next to it once the sink is released.
 		try? await BlockingWork.run("m4a") { _ in
 			self.writer.cancelWriting()
 		}
+		pending.discard()
 	}
 
 	/// Appends pending chapter samples. Without `waiting`, stops at the first one
@@ -152,10 +153,11 @@ final class MPEG4AudioSink: AudioSink {
 
 	/// Sleeps until `input` takes more data. This blocks the thread, which is why
 	/// the mix and mastering write from a queue of their own, and ``finish()``
-	/// waits on one.
-	private func waitUntilReady(_ input: AVAssetWriterInput) throws {
+	/// waits on one. Stops with `CancellationError` once the task is cancelled.
+	func waitUntilReady(_ input: AVAssetWriterInput) throws {
 		let deadline = Date().addingTimeInterval(60)
 		while !input.isReadyForMoreMediaData {
+			try BlockingWork.current?.check()
 			if writer.status == .failed || writer.status == .cancelled {
 				throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "the writer stopped")
 			}

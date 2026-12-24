@@ -72,12 +72,17 @@ public protocol AudioSink: AnyObject {
 	/// render itself checks before every block whether its task was cancelled.
 	func write(_ chunk: AudioChunk) throws
 	/// Completes the file. No writes may follow.
-	func finish() async throws
-	/// Gives up the output of a cancelled render. Nothing may follow.
 	///
-	/// ``MixRenderer`` and ``Mastering`` call this, still in the cancelled task,
-	/// before they end with `CancellationError`. The library's file sinks close
-	/// and remove their file, unless it is finished. The default does nothing.
+	/// The library's file sinks put it at its destination here, in one step, unless
+	/// their task has been cancelled: then they throw `CancellationError`.
+	func finish() async throws
+	/// Gives up the output. Nothing may follow.
+	///
+	/// ``MixRenderer`` and ``Mastering`` call this when a render is cancelled or
+	/// fails, still in its task and also when it was ``finish()`` that failed.
+	/// ``Mastering`` calls it, too, for a pass it is about to repeat. The library's
+	/// file sinks remove what they have written; the file at their destination stays
+	/// as it was. The default does nothing.
 	func cancel() async
 }
 

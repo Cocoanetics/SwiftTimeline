@@ -76,9 +76,9 @@ public struct MixReport: Codable, Sendable, Equatable {
 /// one holds a thread until it ends: start a bounded number of them at once.
 ///
 /// Cancelling the task stops a render before its next block with
-/// `CancellationError`, and its sink gives up the output (``AudioSink/cancel()``):
-/// the library's file sinks remove their partial file. A file that was there
-/// before is gone as well, because they replace it as soon as they are created.
+/// `CancellationError`. The sink of a render that is cancelled or fails gives up
+/// the output (``AudioSink/cancel()``): the library's file sinks remove what they
+/// have written, and a file that was there before stays as it was.
 public final class MixRenderer {
 	public let project: Project
 	public let resolver: any ClipSourceResolver
@@ -111,14 +111,13 @@ public final class MixRenderer {
 		} else {
 			plan = try await self.plan()
 		}
-		// A file sink replaces an existing file, which a cancelled render need not lose.
 		try Task.checkCancellation()
 		let sink = try makeSink(plan.sampleRate, plan.channelCount)
 		return try await render(plan: plan, to: sink, levels: levels)
 	}
 
 	/// Renders a planned mix into `sink` (which must match the plan's rate and channels) and finishes it,
-	/// or has it give up its output when the render is cancelled.
+	/// or has it give up its output when the render is cancelled or fails.
 	///
 	/// - Parameter levels: records each track's level while it renders (for the video's volume bars).
 	public func render(plan: MixPlan, to sink: any AudioSink, levels: TrackLevelRecorder? = nil) async throws -> MixReport {
@@ -126,7 +125,7 @@ public final class MixRenderer {
 		do {
 			peak = try await writeMix(plan, to: sink, levels: levels)
 			try await sink.finish()
-		} catch let error as CancellationError {
+		} catch {
 			await sink.cancel()
 			throw error
 		}

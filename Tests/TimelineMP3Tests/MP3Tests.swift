@@ -96,20 +96,58 @@ struct MP3Tests {
 		#expect(abs(Double(bytes.count - ID3Tag.make(metadata).count) - expectedBytes) < expectedBytes * 0.1)
 	}
 
-	@Test("Cancelling removes an unfinished MP3; a finished one stays", .enabled(if: MP3FileWriter.isAvailable, "LAME (libmp3lame) is not installed"))
-	func cancelled() async throws {
-		let url = FileManager.default.temporaryDirectory.appendingPathComponent("SwiftTimelineMP3-\(UUID().uuidString).mp3")
-		defer { try? FileManager.default.removeItem(at: url) }
-		let unfinished = try MP3FileWriter(url: url, sampleRate: 48000, channelCount: 2)
-		try unfinished.write(AudioChunk(channelCount: 2, frameCount: 48000))
-		#expect(FileManager.default.fileExists(atPath: url.path))
-		await unfinished.cancel()
-		#expect(!FileManager.default.fileExists(atPath: url.path))
+	/// How a writer ends without finishing its file.
+	enum Ending: CaseIterable {
+		case cancelled, released, finishedInCancelledTask
+	}
 
-		let finished = try MP3FileWriter(url: url, sampleRate: 48000, channelCount: 2)
-		try finished.write(AudioChunk(channelCount: 2, frameCount: 48000))
-		try await finished.finish()
-		await finished.cancel()
+	@Test("An unfinished MP3 leaves the file that is there and nothing else",
+	      .enabled(if: MP3FileWriter.isAvailable, "LAME (libmp3lame) is not installed"),
+	      arguments: Ending.allCases)
+	func unfinished(ending: Ending) async throws {
+		let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SwiftTimelineMP3-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent("out.mp3")
+		let previous = Data("the previous episode".utf8)
+		try previous.write(to: url)
+		let render = Task {
+			let writer = try MP3FileWriter(url: url, sampleRate: 48000, channelCount: 2)
+			try writer.write(AudioChunk(channelCount: 2, frameCount: 48000))
+			let pending = writer.pending.url
+			#expect(FileManager.default.fileExists(atPath: pending.path))
+			switch ending {
+			case .cancelled:
+				await writer.cancel()
+			case .released:
+				break
+			case .finishedInCancelledTask:
+				withUnsafeCurrentTask { $0?.cancel() }
+				await #expect(throws: CancellationError.self) { try await writer.finish() }
+			}
+			return pending
+		}
+		let pending = try await render.value
+		#expect(try Data(contentsOf: url) == previous)
+		#expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["out.mp3"])
+		#expect(!FileManager.default.fileExists(atPath: pending.deletingLastPathComponent().path))
+	}
+
+	@Test("A finished MP3 replaces the file that is there, and stays if the writer is cancelled then",
+	      .enabled(if: MP3FileWriter.isAvailable, "LAME (libmp3lame) is not installed"))
+	func finished() async throws {
+		let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SwiftTimelineMP3-\(UUID().uuidString)")
+		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent("out.mp3")
+		let previous = Data("the previous episode".utf8)
+		try previous.write(to: url)
+		let writer = try MP3FileWriter(url: url, sampleRate: 48000, channelCount: 2)
+		try writer.write(AudioChunk(channelCount: 2, frameCount: 48000))
+		#expect(try Data(contentsOf: url) == previous)
+		try await writer.finish()
+		await writer.cancel()
 		#expect(try AVAudioFile(forReading: url).length >= 48000)
+		#expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["out.mp3"])
 	}
 }

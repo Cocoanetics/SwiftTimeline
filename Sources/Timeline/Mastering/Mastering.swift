@@ -9,11 +9,11 @@ import Foundation
 /// (inter-sample peaks the gain ramps create), pass two runs again with the
 /// ceiling lowered by the overshoot.
 ///
+/// Only the pass that keeps the ceiling, or the last one, finishes its sink. The
+/// sink of a pass that is repeated gives up its output (``AudioSink/cancel()``), and
+/// so does that of a run that is cancelled or fails: the library's file sinks remove
+/// what they have written, and a file that was there before stays as it was.
 /// Cancelling the task stops a run before its next block with `CancellationError`.
-/// During pass one there is no output yet, and an existing file stays as it was.
-/// From pass two on, the sink gives up the output (``AudioSink/cancel()``): the
-/// library's file sinks remove their partial file, and the existing one is gone
-/// too, because they replace it as soon as they are created.
 public enum Mastering {
 	/// Mastering targets.
 	public struct Settings: Sendable, Equatable {
@@ -91,8 +91,8 @@ public enum Mastering {
 	/// Masters a file. A silent file (no loudness above the −70 LUFS gate) is an error.
 	///
 	/// - Parameter makeSink: creates the output for the given sample rate and
-	///   channel count. It is called again (and must replace the file) if a pass
-	///   is repeated.
+	///   channel count. It is called again if a pass is repeated, after the sink of
+	///   the pass before has given up its output.
 	public static func master(
 		input url: URL,
 		settings: Settings,
@@ -137,38 +137,35 @@ public enum Mastering {
 		guard gain.isFinite, abs(gain) <= 120 else {
 			throw TimelineError.invalidArgument("A gain of \(gain) dB is out of range")
 		}
-		// A file sink replaces an existing file, which a cancelled run need not lose.
-		// Not checked again before a repeated pass: that one's sink replaces, and
-		// then removes, the file of the pass before.
-		try Task.checkCancellation()
 		var ceiling = settings.truePeakCeiling
 		var passes = 0
 		while true {
 			passes += 1
+			try Task.checkCancellation()
 			let sink = try makeSink(reader.sampleRate, channels)
-			let output: LoudnessMeasurement
-			let reduction: Double
 			do {
-				(output, reduction) = try await BlockingWork.run("master") { [ceiling] cancellation in
+				let (output, reduction) = try await BlockingWork.run("master") { [ceiling] cancellation in
 					try Self.limitPass(reader: reader, weights: weights, gain: gain, ceiling: ceiling, settings: settings, sink: sink, cancellation: cancellation)
 				}
-				try await sink.finish()
-			} catch let error as CancellationError {
+				let overshoot = output.truePeak - settings.truePeakCeiling
+				if overshoot <= 0.02 || passes == 4 {
+					try await sink.finish()
+					return Report(
+						input: inputMeasurement,
+						output: output,
+						gain: gain,
+						maximumGainReduction: reduction,
+						limiterCeiling: ceiling,
+						passes: passes
+					)
+				}
+				ceiling -= overshoot + 0.02
+			} catch {
 				await sink.cancel()
 				throw error
 			}
-			let overshoot = output.truePeak - settings.truePeakCeiling
-			if overshoot <= 0.02 || passes == 4 {
-				return Report(
-					input: inputMeasurement,
-					output: output,
-					gain: gain,
-					maximumGainReduction: reduction,
-					limiterCeiling: ceiling,
-					passes: passes
-				)
-			}
-			ceiling -= overshoot + 0.02
+			// Too loud: this pass is never published.
+			await sink.cancel()
 		}
 	}
 

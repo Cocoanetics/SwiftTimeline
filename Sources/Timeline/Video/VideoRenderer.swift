@@ -50,7 +50,7 @@ public final class VideoRenderer {
 	/// inputs (the soundtrack, a clip's media, an avatar), not even through a link.
 	///
 	/// - Parameters:
-	///   - url: The movie to write (`.mp4`, `.m4v` or `.mov`); an existing file is replaced.
+	///   - url: The movie to write (`.mp4`, `.m4v` or `.mov`); an existing file is replaced, unless it is write-protected.
 	///   - soundtrack: The audio, typically the mastered mix, encoded as AAC. Without one the movie is silent.
 	///     The picture runs at least as long as the soundtrack.
 	///   - format: Frame size, rate and background.
@@ -128,16 +128,11 @@ public final class VideoRenderer {
 		// range sets how many frames the compositor draws.
 		reader.timeRange = CMTimeRange(start: .zero, duration: videoDuration)
 
-		let partial = Self.temporaryLocation(for: url)
-		defer {
-			try? FileManager.default.removeItem(at: partial.file)
-			if let directory = partial.directory {
-				try? FileManager.default.removeItem(at: directory)
-			}
-		}
+		let pending = try PendingFile(replacing: url)
+		defer { pending.discard() }
 		let writer: AVAssetWriter
 		do {
-			writer = try AVAssetWriter(outputURL: partial.file, fileType: fileType)
+			writer = try AVAssetWriter(outputURL: pending.url, fileType: fileType)
 		} catch {
 			throw TimelineError.writeFailed(url, underlying: error.localizedDescription)
 		}
@@ -210,10 +205,7 @@ public final class VideoRenderer {
 		guard writer.status == .completed else {
 			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "the writer did not complete")
 		}
-		// The finished movie replaces the destination in one step.
-		guard rename(partial.file.path, url.path) == 0 else {
-			throw TimelineError.writeFailed(url, underlying: String(cString: strerror(errno)))
-		}
+		try pending.commit()
 		return VideoReport(
 			duration: max(videoDuration.seconds, written.audioEnd.seconds),
 			width: format.width,
@@ -250,22 +242,6 @@ public final class VideoRenderer {
 		}
 		span.length = min(span.length, videoEnd - span.source)
 		return span.length > 0 ? span : nil
-	}
-
-	/// A file to write the movie to before it replaces `url`: in a temporary
-	/// directory on the same volume (so the final rename is atomic), or hidden next
-	/// to `url` where the volume has none.
-	private static func temporaryLocation(for url: URL) -> (file: URL, directory: URL?) {
-		let name = "\(url.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).\(url.pathExtension)"
-		if let directory = try? FileManager.default.url(
-			for: .itemReplacementDirectory,
-			in: .userDomainMask,
-			appropriateFor: url.deletingLastPathComponent(),
-			create: true
-		) {
-			return (directory.appendingPathComponent(name), directory)
-		}
-		return (url.deletingLastPathComponent().appendingPathComponent("." + name), nil)
 	}
 
 	/// Puts every video clip's picture on a composition track (overlapping clips on

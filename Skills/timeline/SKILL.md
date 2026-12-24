@@ -63,6 +63,9 @@ The output extension picks the format: `.wav`, `.aiff`, `.caf` (Apple Lossless),
   `duration`, `in` or fade it ignores; fix the timeline (move the next clip)
   instead.
 - Use `--json` on `measure`, `mix`, `master` and `render` whenever you process the result.
+- An output file appears, or replaces an old one, only when it is complete. A run
+  that fails leaves the old file, so go by the exit code, not by whether the file
+  exists.
 
 ## project.json in brief
 

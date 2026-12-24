@@ -34,6 +34,7 @@ public final class MP3FileWriter: AudioSink {
 	private let encoder: LAMELibrary.Handle
 	private let handle: FileHandle
 	private let url: URL
+	let pending: PendingFile
 	private let inputChannels: Int
 	private let mono: Bool
 	private var finished = false
@@ -48,7 +49,9 @@ public final class MP3FileWriter: AudioSink {
 		(try? LAMELibrary())?.versionString
 	}
 
-	/// Creates the file, writes the ID3 tag and prepares the encoder.
+	/// Prepares the encoder and starts the file with the ID3 tag, in a temporary
+	/// place. It comes to `url` when it is finished; a file that is there stays as it
+	/// is until then.
 	public init(url: URL, sampleRate: Double, channelCount: Int, preset: Preset = .store, metadata: OutputMetadata = OutputMetadata()) throws {
 		// MP3 carries one or two channels. Dropping the rest would lose centre
 		// dialogue and surrounds, so refuse before anything is written.
@@ -56,6 +59,7 @@ public final class MP3FileWriter: AudioSink {
 			throw TimelineError.unsupportedOutput("MP3 holds mono or stereo; downmix the \(channelCount)-channel input to stereo first")
 		}
 		lame = try LAMELibrary()
+		pending = try PendingFile(replacing: url)
 		self.url = url
 		inputChannels = channelCount
 		mono = preset.isMono || channelCount == 1
@@ -78,13 +82,15 @@ public final class MP3FileWriter: AudioSink {
 			_ = lame.close(encoder)
 			throw TimelineError.encoderUnavailable("LAME rejected \(preset.bitrate) kbps \(mono ? "mono" : "stereo") at \(inputRate) Hz")
 		}
-		guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+		guard FileManager.default.createFile(atPath: pending.url.path, contents: nil) else {
 			_ = lame.close(encoder)
 			throw TimelineError.writeFailed(url, underlying: "cannot create the file")
 		}
 		do {
-			handle = try FileHandle(forWritingTo: url)
-			try handle.write(contentsOf: ID3Tag.make(metadata))
+			let output = try FileHandle(forWritingTo: pending.url)
+			try output.write(contentsOf: ID3Tag.make(metadata))
+			// Last: once every property is set, `deinit` runs too, and closes the encoder again.
+			handle = output
 		} catch {
 			_ = lame.close(encoder)
 			throw TimelineError.writeFailed(url, underlying: error.localizedDescription)
@@ -131,23 +137,27 @@ public final class MP3FileWriter: AudioSink {
 		let capacity = Int32(output.count)
 		let written = output.withUnsafeMutableBufferPointer { lame.flush(encoder, $0.baseAddress, capacity) }
 		_ = lame.close(encoder)
-		if written > 0 {
-			try append(output, count: Int(written))
+		guard written >= 0 else {
+			throw TimelineError.writeFailed(url, underlying: "LAME encoding failed (\(written))")
 		}
+		try append(output, count: Int(written))
 		do {
 			try handle.close()
 		} catch {
 			throw TimelineError.writeFailed(url, underlying: error.localizedDescription)
 		}
+		try pending.commit()
 	}
 
-	/// Closes and removes the file, unless it is finished.
+	/// Removes what has been written, unless the file is finished. A file that was
+	/// at the destination before stays.
 	public func cancel() async {
-		guard !finished else { return }
-		finished = true
-		_ = lame.close(encoder)
+		if !finished {
+			finished = true
+			_ = lame.close(encoder)
+		}
 		try? handle.close()
-		try? FileManager.default.removeItem(at: url)
+		pending.discard()
 	}
 
 	private func append(_ bytes: [UInt8], count: Int) throws {

@@ -213,12 +213,15 @@ let report = try await video.render(
 
 ### Cancelling a render
 
-Cancel the task that runs a mix, a mastering run or a video render, and it stops with `CancellationError` before its next block or frame. What happens to the output file:
+Cancel the task that runs a mix, a mastering run or a video render, and it stops with `CancellationError` before its next block or frame. The file that was at the output stays as it was.
 
-- **Mix and mastering:** the partial file is removed. A file that was there before is gone as well, because the file sinks replace it as soon as they are created. Cancelled before that, while a mix is still planning or mastering is in its first pass, a run leaves it as it was.
-- **Video:** nothing changes. The movie replaces an existing file only once it is complete.
+A file at the output is always a complete one. Every render writes to a temporary file on the same volume and moves it into place in one step when it is complete, so the volume needs room for the old file and the new one.
 
-A sink of your own cleans up in `AudioSink.cancel()`, which does nothing by default.
+- **A render that is cancelled or fails** removes its temporary file. Only a process that is killed, with Ctrl-C too, leaves it behind, in the place the system has for such files on that volume.
+- **Two renders to the same file** don't disturb each other. The one that finishes last wins.
+- **An output that cannot be written** is refused before anything is written: its folder is missing or read-only, or the file there is write-protected.
+
+A sink of your own cleans up in `AudioSink.cancel()`, which does nothing by default. One that wraps another sink passes the call on.
 
 ### How the mix is rendered
 
