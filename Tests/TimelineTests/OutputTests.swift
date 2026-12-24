@@ -128,6 +128,35 @@ struct OutputTests {
 		#expect(abs(try await asset.load(.duration).seconds - 30) < 0.1)
 	}
 
+	@Test("Cancelling a sink removes its unfinished file; a finished one stays", arguments: ["out.wav", "out.aiff", "out.caf", "out.flac", "out.m4a"])
+	func cancelled(name: String) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent(name)
+		let unfinished = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		try unfinished.write(signal)
+		#expect(FileManager.default.fileExists(atPath: url.path))
+		await unfinished.cancel()
+		#expect(!FileManager.default.fileExists(atPath: url.path))
+
+		let finished = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		try finished.write(signal)
+		try await finished.finish()
+		await finished.cancel()
+		#expect(try AudioFileReader(url: url).readAll().frameCount >= signal.frameCount)
+	}
+
+	@Test("An .m4a that cannot be created fails with the reason, with or without audio")
+	func m4aRefused() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent("missing/out.m4a")
+		let written = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		#expect(throws: TimelineError.self) { try written.write(signal) }
+		let empty = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		await #expect(throws: TimelineError.self) { try await empty.finish() }
+	}
+
 	@Test("An output that is the input — directly, by symlink or by hard link — is refused")
 	func aliasing() throws {
 		let directory = try Signals.temporaryDirectory()

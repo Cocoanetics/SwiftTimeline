@@ -151,6 +151,14 @@ public final class PCMFileWriter: AudioSink {
 		}
 	}
 
+	/// Closes and removes the file, unless it is finished.
+	public func cancel() async {
+		guard !finished else { return }
+		finished = true
+		try? handle.close()
+		try? FileManager.default.removeItem(at: url)
+	}
+
 	// MARK: - Quantisation
 
 	/// Rounds to 24-bit, clipping at full scale.

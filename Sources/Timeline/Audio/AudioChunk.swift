@@ -68,10 +68,21 @@ public protocol AudioSink: AnyObject {
 	/// A write may block its thread until the encoder takes more data (the `.m4a`
 	/// writer does), so ``MixRenderer`` and ``Mastering`` write from a dispatch
 	/// queue of their own, outside any task, rather than from Swift's cooperative
-	/// thread pool.
+	/// thread pool. `Task.checkCancellation()` therefore never throws in here; the
+	/// render itself checks before every block whether its task was cancelled.
 	func write(_ chunk: AudioChunk) throws
 	/// Completes the file. No writes may follow.
 	func finish() async throws
+	/// Gives up the output of a cancelled render. Nothing may follow.
+	///
+	/// ``MixRenderer`` and ``Mastering`` call this, still in the cancelled task,
+	/// before they end with `CancellationError`. The library's file sinks close
+	/// and remove their file, unless it is finished. The default does nothing.
+	func cancel() async
+}
+
+extension AudioSink {
+	public func cancel() async {}
 }
 
 /// Collects everything written into memory (tests, small renders).

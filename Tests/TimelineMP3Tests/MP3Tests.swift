@@ -95,4 +95,21 @@ struct MP3Tests {
 		let expectedBytes = Double(preset.bitrate) * 1000 / 8 * 3
 		#expect(abs(Double(bytes.count - ID3Tag.make(metadata).count) - expectedBytes) < expectedBytes * 0.1)
 	}
+
+	@Test("Cancelling removes an unfinished MP3; a finished one stays", .enabled(if: MP3FileWriter.isAvailable, "LAME (libmp3lame) is not installed"))
+	func cancelled() async throws {
+		let url = FileManager.default.temporaryDirectory.appendingPathComponent("SwiftTimelineMP3-\(UUID().uuidString).mp3")
+		defer { try? FileManager.default.removeItem(at: url) }
+		let unfinished = try MP3FileWriter(url: url, sampleRate: 48000, channelCount: 2)
+		try unfinished.write(AudioChunk(channelCount: 2, frameCount: 48000))
+		#expect(FileManager.default.fileExists(atPath: url.path))
+		await unfinished.cancel()
+		#expect(!FileManager.default.fileExists(atPath: url.path))
+
+		let finished = try MP3FileWriter(url: url, sampleRate: 48000, channelCount: 2)
+		try finished.write(AudioChunk(channelCount: 2, frameCount: 48000))
+		try await finished.finish()
+		await finished.cancel()
+		#expect(try AVAudioFile(forReading: url).length >= 48000)
+	}
 }

@@ -52,6 +52,16 @@ final class AVAudioFileSink: AudioSink {
 	}
 
 	func finish() async throws {
+		close()
+	}
+
+	func cancel() async {
+		guard file != nil else { return }
+		close()
+		try? FileManager.default.removeItem(at: url)
+	}
+
+	private func close() {
 		if #available(macOS 15, iOS 18, *) {
 			file?.close()
 		}

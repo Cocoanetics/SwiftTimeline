@@ -71,8 +71,14 @@ public struct MixReport: Codable, Sendable, Equatable {
 /// The render is offline and deterministic: the same project and media produce
 /// the same samples (and, through ``PCMFileWriter``, the same bytes). Reading
 /// blocks its thread, so the reading and the sink's writes run on a dispatch
-/// queue of the render's own, never on a thread of Swift's cooperative pool:
-/// any number of renders can run at once.
+/// queue of the render's own, never on a thread of Swift's cooperative pool.
+/// Renders can therefore run side by side without stalling each other, but each
+/// one holds a thread until it ends: start a bounded number of them at once.
+///
+/// Cancelling the task stops a render before its next block with
+/// `CancellationError`, and its sink gives up the output (``AudioSink/cancel()``):
+/// the library's file sinks remove their partial file. A file that was there
+/// before is gone as well, because they replace it as soon as they are created.
 public final class MixRenderer {
 	public let project: Project
 	public let resolver: any ClipSourceResolver
@@ -91,6 +97,7 @@ public final class MixRenderer {
 	}
 
 	/// Renders the mix into a sink created for the plan's format, and finishes it.
+	/// A render cancelled while it is still planning does not create the sink.
 	///
 	/// - Parameter levels: records each track's level while it renders (for the video's volume bars).
 	public func render(
@@ -104,14 +111,37 @@ public final class MixRenderer {
 		} else {
 			plan = try await self.plan()
 		}
+		// A file sink replaces an existing file, which a cancelled render need not lose.
+		try Task.checkCancellation()
 		let sink = try makeSink(plan.sampleRate, plan.channelCount)
 		return try await render(plan: plan, to: sink, levels: levels)
 	}
 
-	/// Renders a planned mix into `sink` (which must match the plan's rate and channels) and finishes it.
+	/// Renders a planned mix into `sink` (which must match the plan's rate and channels) and finishes it,
+	/// or has it give up its output when the render is cancelled.
 	///
 	/// - Parameter levels: records each track's level while it renders (for the video's volume bars).
 	public func render(plan: MixPlan, to sink: any AudioSink, levels: TrackLevelRecorder? = nil) async throws -> MixReport {
+		let peak: Float
+		do {
+			peak = try await writeMix(plan, to: sink, levels: levels)
+			try await sink.finish()
+		} catch let error as CancellationError {
+			await sink.cancel()
+			throw error
+		}
+		return MixReport(
+			duration: plan.duration,
+			sampleRate: plan.sampleRate,
+			channels: plan.channelCount,
+			clips: plan.placements.count,
+			samplePeak: peak > 0 ? 20 * log10(Double(peak)) : -.infinity,
+			warnings: plan.warnings
+		)
+	}
+
+	/// Loads the sources and writes the mix to `sink`; returns its sample peak.
+	private func writeMix(_ plan: MixPlan, to sink: any AudioSink, levels: TrackLevelRecorder?) async throws -> Float {
 		// Source tracks, loaded once per file. The assets are kept alive for the
 		// whole render: a track only holds its asset weakly.
 		var assets: [AVURLAsset] = []
@@ -128,25 +158,22 @@ public final class MixRenderer {
 
 		// Reading blocks until AVFoundation delivers, and the sink's writes may block
 		// too: they run on a queue of the render's own (``BlockingWork``).
-		let peak = try await BlockingWork.run("mix") { [sources] _ in
-			try self.mixDown(plan, sources: sources, into: sink, levels: levels)
+		return try await BlockingWork.run("mix") { [sources] cancellation in
+			try self.mixDown(plan, sources: sources, into: sink, levels: levels, cancellation: cancellation)
 		}
-		try await sink.finish()
-
-		return MixReport(
-			duration: plan.duration,
-			sampleRate: plan.sampleRate,
-			channels: plan.channelCount,
-			clips: plan.placements.count,
-			samplePeak: peak > 0 ? 20 * log10(Double(peak)) : -.infinity,
-			warnings: plan.warnings
-		)
 	}
 
 	/// Builds the composition, reads its tracks and writes their sum to `sink`
 	/// block by block; returns the mix's sample peak. It blocks its thread while
 	/// it reads, so ``render(plan:to:levels:)`` runs it off the cooperative pool.
-	private func mixDown(_ plan: MixPlan, sources: [URL: AVAssetTrack], into sink: any AudioSink, levels: TrackLevelRecorder?) throws -> Float {
+	/// Stops with `CancellationError` once the task is cancelled.
+	private func mixDown(
+		_ plan: MixPlan,
+		sources: [URL: AVAssetTrack],
+		into sink: any AudioSink,
+		levels: TrackLevelRecorder?,
+		cancellation: BlockingWork.Cancellation
+	) throws -> Float {
 		let rate = plan.sampleRate
 		let timescale = CMTimeScale(rate.rounded())
 		let channels = plan.channelCount
@@ -271,12 +298,19 @@ public final class MixRenderer {
 				throw TimelineError.readFailed(underlying: reader.error?.localizedDescription ?? "cannot start reading")
 			}
 		}
+		// Also when a block fails or the render is cancelled: the reader reads ahead.
+		defer {
+			if reader.status == .reading {
+				reader.cancelReading()
+			}
+		}
 
 		let masterGain = Float(project.master.volume.linear)
 		var position: Int64 = 0
 		var peak: Float = 0
 		levels?.begin(sampleRate: rate, tracks: trackStreams.map(\.trackIndex))
 		while position < total {
+			try cancellation.check()
 			let frames = Int(min(Int64(Self.blockFrames), total - position))
 			var mix = Array(repeating: [Float](repeating: 0, count: frames), count: channels)
 			for stream in trackStreams {
@@ -299,9 +333,6 @@ public final class MixRenderer {
 			position += Int64(frames)
 		}
 		levels?.finish(channelCount: channels)
-		if !trackStreams.isEmpty, reader.status == .reading {
-			reader.cancelReading()
-		}
 		return peak
 	}
 }

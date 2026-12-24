@@ -11,12 +11,16 @@ All notable changes to this project are documented here. The format follows
 - Per-track RMS levels recorded while the mix renders (`TrackLevelRecorder`, `TrackLevels`, `MixRenderer.render(plan:to:levels:)`); the volume bars follow them, counted only while one of the speaker's own clips plays.
 - Optional project keys for the video: `video` (`width`, `height`, `fps`, `background`) and, on clips, `rect`, `fit`, `color` and `style` (font, size, colour, plate, alignment). `speaker_metadata` clips are speakers: avatar `file`, name in `text`, optional `speaker` to match the audio.
 - `Mastering.masterIfAudible`: masters like `master`, but returns `nil` for a silent input instead of failing. `timeline render` uses it, so a silent mix becomes the soundtrack as it is.
+- Cancelling the task of a mix or a mastering run stops it before its next block with `CancellationError`; it used to run to its end. The partial output file is removed. The file sinks still replace an existing file as soon as they are created, so it is gone after a cancelled render, too; only one cancelled before that leaves it as it was.
+- `AudioSink.cancel()`: called instead of `finish()` when the render is cancelled, so a sink can clean up. It does nothing by default; the file sinks remove their unfinished file.
 
 ### Changed
 - The `.m4a` writer and the movie writer share the PCM-to-`CMSampleBuffer` code.
+- `AudioSink.write` is called on a dispatch queue of the render's own, outside its task, so `try Task.checkCancellation()` in a sink of your own no longer stops a render. The mix and mastering check for the cancellation themselves.
+- An `.m4a` sink starts writing with its first audio rather than when it is created, so an output that cannot be written is reported then.
 
 ### Fixed
-- Renders no longer hang when many run at once (such as `swift test` in parallel). AVFoundation's blocking reads, the sink writes and the `.m4a` writer's waits held threads of Swift's cooperative pool; with one blocked read per core, AVFoundation could not deliver and every render waited forever. The mix, mastering and the video render now do that work on a dispatch queue of their own.
+- Renders no longer hang when many run at once (such as `swift test` in parallel). AVFoundation's blocking reads, the sink writes and the `.m4a` writer's waits held threads of Swift's cooperative pool; with one blocked read per core, AVFoundation could not deliver and every render waited forever. The mix, mastering and the video render now do that work, and start and stop their readers and writers, on a dispatch queue of their own.
 
 ## [1.0.0] - 2026-12-15
 

@@ -186,19 +186,18 @@ public final class VideoRenderer {
 			writer.metadata = MPEG4AudioSink.metadataItems(metadata)
 		}
 
-		guard reader.startReading() else {
-			throw TimelineError.readFailed(underlying: reader.error.map { TimelineError.describe($0) } ?? "cannot start the video composition")
-		}
-		guard writer.startWriting() else {
-			reader.cancelReading()
-			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "cannot start writing")
-		}
-		writer.startSession(atSourceTime: .zero)
-		// Reading a frame blocks until the compositor has drawn it, and cancelling
-		// until the reader and writer have stopped: on a queue of the render's own
-		// (``BlockingWork``).
+		// Starting the reader and writer may block, reading a frame blocks until the
+		// compositor has drawn it, and cancelling until both have stopped: on a queue
+		// of the render's own (``BlockingWork``).
 		let written = try await BlockingWork.run("video") { [soundtrackInput] cancellation in
 			do {
+				guard reader.startReading() else {
+					throw TimelineError.readFailed(underlying: reader.error.map { TimelineError.describe($0) } ?? "cannot start the video composition")
+				}
+				guard writer.startWriting() else {
+					throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "cannot start writing")
+				}
+				writer.startSession(atSourceTime: .zero)
 				return try Self.interleave(reader: reader, video: videoOutput, videoInput: videoInput, soundtrack: soundtrackInput, writer: writer, url: url, cancellation: cancellation)
 			} catch {
 				reader.cancelReading()

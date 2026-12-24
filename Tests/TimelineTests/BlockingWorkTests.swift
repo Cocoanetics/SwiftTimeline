@@ -138,4 +138,37 @@ struct BlockingWorkTests {
 		#expect(mixes.count == count)
 		#expect(mixes.allSatisfy { $0 == reference })
 	}
+
+	@Test("More video renders at once than the cooperative pool has threads all finish")
+	func concurrentVideos() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let soundtrack = try Signals.writeWAV(Signals.programme(seconds: 2), to: directory.appendingPathComponent("a.wav"))
+		let project = Project(
+			tracks: [
+				Track(name: "Titles", kind: .title, clips: [Clip(kind: .title, start: 0, text: "Side by side")]),
+				Track(name: "A", clips: [Clip(file: "a.wav", start: 0)])
+			],
+			baseURL: directory
+		)
+		let plan = try await MixPlan.make(project: project)
+		// One per core and two more: were the frames pulled on the pool, they would wait there for good.
+		let count = ProcessInfo.processInfo.activeProcessorCount + 2
+		let reports = try await failingOnDeadlock {
+			try await withThrowingTaskGroup(of: VideoReport.self) { group in
+				for index in 0..<count {
+					group.addTask {
+						try await VideoRenderer(project: project, plan: plan, levels: TrackLevels(interval: 0.01)).render(
+							to: directory.appendingPathComponent("\(index).mp4"),
+							soundtrack: soundtrack,
+							format: VideoFormat(width: 160, height: 90, fps: 10)
+						)
+					}
+				}
+				return try await group.reduce(into: []) { $0.append($1) }
+			}
+		}
+		#expect(reports.count == count)
+		#expect(reports.allSatisfy { $0.frames == 20 })
+	}
 }

@@ -141,6 +141,15 @@ public final class MP3FileWriter: AudioSink {
 		}
 	}
 
+	/// Closes and removes the file, unless it is finished.
+	public func cancel() async {
+		guard !finished else { return }
+		finished = true
+		_ = lame.close(encoder)
+		try? handle.close()
+		try? FileManager.default.removeItem(at: url)
+	}
+
 	private func append(_ bytes: [UInt8], count: Int) throws {
 		guard count > 0 else { return }
 		do {

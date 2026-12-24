@@ -91,6 +91,10 @@ public struct OutputMetadata: Sendable, Equatable {
 public enum AudioOutput {
 	/// A sink writing `url` in the format its extension names.
 	///
+	/// An existing file at `url` is replaced as soon as the sink is created. If the
+	/// render that writes to the sink is cancelled, the sink removes its partial file
+	/// (``AudioSink/cancel()``), and there is no file at `url` afterwards.
+	///
 	/// MP3 is not handled here: Apple has no MP3 encoder. Use `MP3FileWriter`
 	/// from the `TimelineMP3` module.
 	public static func makeSink(

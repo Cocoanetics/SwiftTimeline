@@ -211,6 +211,15 @@ let report = try await video.render(
 )
 ```
 
+### Cancelling a render
+
+Cancel the task that runs a mix, a mastering run or a video render, and it stops with `CancellationError` before its next block or frame. What happens to the output file:
+
+- **Mix and mastering:** the partial file is removed. A file that was there before is gone as well, because the file sinks replace it as soon as they are created. Cancelled before that, while a mix is still planning or mastering is in its first pass, a run leaves it as it was.
+- **Video:** nothing changes. The movie replaces an existing file only once it is complete.
+
+A sink of your own cleans up in `AudioSink.cancel()`, which does nothing by default.
+
 ### How the mix is rendered
 
 Each timeline track becomes one or more `AVMutableCompositionTrack` lanes; overlapping clips go to separate lanes. Clip gains and fades are `AVAudioMix` volume ramps. One `AVAssetReaderAudioMixOutput` per track decodes, resamples and sums its lanes to 32-bit float at the render rate. Track gain, pan and reverb are applied to that output, the tracks are summed, master gain is applied, and the result streams into the output file. A one-hour episode does not need to fit in memory.
