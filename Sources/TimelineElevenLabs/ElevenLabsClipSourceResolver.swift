@@ -86,6 +86,8 @@ public struct ElevenLabsClipSourceResolver: ClipSourceResolver {
 		do {
 			speech = try await client.textToSpeechWithTimestamps(request)
 		} catch {
+			// The client has an error of its own for a cancelled request.
+			try Task.checkCancellation()
 			throw TimelineError.readFailed(underlying: "\(location): ElevenLabs: \(error.localizedDescription)")
 		}
 		let audio = format.isPCM ? WAV.data(pcm: speech.audio, sampleRate: format.sampleRate ?? 24000) : speech.audio

@@ -25,6 +25,31 @@ struct MasteringTests {
 		#expect(abs(report.gain - (-9 - report.input.integratedLoudness)) < 1e-9)
 	}
 
+	@Test("A pass that overshoots the ceiling is repeated and never reaches the output")
+	func repeatedPass() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		// At this rate the shortest look-ahead is shorter than the true-peak filter, so
+		// the limiter's own ramps create inter-sample peaks 0.1 dB and more over the ceiling.
+		let input = try Signals.writeWAV(Signals.programme(seconds: 2, sampleRate: 8000), to: directory.appendingPathComponent("in.wav"), sampleRate: 8000)
+		let url = directory.appendingPathComponent("master.wav")
+		let previous = Data("the previous episode".utf8)
+		try previous.write(to: url)
+		let log = CancellationTests.SinkLog()
+		var beforeEachPass: [Data] = []
+		let settings = Mastering.Settings(targetLoudness: -3, truePeakCeiling: -1, lookahead: 0.0005, release: 0.001)
+		let report = try await Mastering.master(input: input, settings: settings) { sampleRate, channels in
+			beforeEachPass.append(try Data(contentsOf: url))
+			return CancellationTests.HookedSink(try AudioOutput.makeSink(url: url, sampleRate: sampleRate, channelCount: channels), log: log)
+		}
+		#expect(report.passes > 1)
+		#expect(report.output.truePeak <= -1 + 0.02)
+		#expect(beforeEachPass == Array(repeating: previous, count: report.passes))
+		#expect(log.calls.filter { $0 != .write } == Array(repeating: .cancel, count: report.passes - 1) + [.finish])
+		#expect(try AudioFileReader(url: url).readAll().frameCount == 16000)
+		#expect(log.isCleanedUp)
+	}
+
 	@Test("Below the ceiling the signal only gets the static gain")
 	func noLimiting() async throws {
 		let directory = try Signals.temporaryDirectory()

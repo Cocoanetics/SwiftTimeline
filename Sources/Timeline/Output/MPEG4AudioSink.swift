@@ -9,8 +9,9 @@ import Foundation
 /// and tags go into the iTunes metadata (`ilst`).
 final class MPEG4AudioSink: AudioSink {
 	private let url: URL
+	let pending: PendingFile
 	private let writer: AVAssetWriter
-	private let audioInput: AVAssetWriterInput
+	let audioInput: AVAssetWriterInput
 	private let formatDescription: CMAudioFormatDescription
 	private let sampleRate: Double
 	private let channelCount: Int
@@ -24,9 +25,9 @@ final class MPEG4AudioSink: AudioSink {
 		self.url = url
 		self.sampleRate = sampleRate
 		self.channelCount = channelCount
-		try? FileManager.default.removeItem(at: url)
+		pending = try PendingFile(replacing: url)
 		do {
-			writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+			writer = try AVAssetWriter(outputURL: pending.url, fileType: .m4a)
 			writer.shouldOptimizeForNetworkUse = true
 		} catch {
 			throw TimelineError.writeFailed(url, underlying: error.localizedDescription)
@@ -62,11 +63,6 @@ final class MPEG4AudioSink: AudioSink {
 			chapterInput = input
 		}
 
-		guard writer.startWriting() else {
-			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "cannot start writing")
-		}
-		writer.startSession(atSourceTime: .zero)
-
 		self.chapterInput = chapterInput
 		// A chapter track has no gaps: the first chapter covers the start, and each
 		// one runs until the next.
@@ -82,9 +78,21 @@ final class MPEG4AudioSink: AudioSink {
 		}
 	}
 
+	/// Starts the writer before its first use. That may block, so it is left to
+	/// ``write(_:)`` and ``finish()``, which run on a queue of their own; the caller
+	/// creates the sink on whatever thread it is on.
+	private func startIfNeeded() throws {
+		guard writer.status == .unknown else { return }
+		guard writer.startWriting() else {
+			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "cannot start writing")
+		}
+		writer.startSession(atSourceTime: .zero)
+	}
+
 	func write(_ chunk: AudioChunk) throws {
 		let frames = chunk.frameCount
 		guard frames > 0 else { return }
+		try startIfNeeded()
 		let sampleBuffer = try PCMSampleBuffer.make(chunk, format: formatDescription, at: framesWritten, sampleRate: sampleRate, url: url)
 		try waitUntilReady(audioInput)
 		guard audioInput.append(sampleBuffer) else {
@@ -95,18 +103,27 @@ final class MPEG4AudioSink: AudioSink {
 	}
 
 	func finish() async throws {
-		audioInput.markAsFinished()
-		if !pendingChapters.isEmpty {
-			// Waiting for the chapter input blocks: on a queue of its own (``BlockingWork``).
-			try await BlockingWork.run("m4a") { _ in
-				try self.appendChapters(waiting: true)
-			}
+		// Starting the writer, when there was no audio, and waiting for the chapter
+		// input block: on a queue of its own (``BlockingWork``).
+		try await BlockingWork.run("m4a") { _ in
+			try self.startIfNeeded()
+			self.audioInput.markAsFinished()
+			try self.appendChapters(waiting: true)
 		}
 		writer.endSession(atSourceTime: CMTime(value: framesWritten, timescale: CMTimeScale(sampleRate)))
 		await writer.finishWriting()
 		if writer.status != .completed {
 			throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "the writer did not complete")
 		}
+		try pending.commit()
+	}
+
+	func cancel() async {
+		// Waits until the writer has stopped: on a queue of its own (``BlockingWork``).
+		try? await BlockingWork.run("m4a") { _ in
+			self.writer.cancelWriting()
+		}
+		pending.discard()
 	}
 
 	/// Appends pending chapter samples. Without `waiting`, stops at the first one
@@ -136,10 +153,11 @@ final class MPEG4AudioSink: AudioSink {
 
 	/// Sleeps until `input` takes more data. This blocks the thread, which is why
 	/// the mix and mastering write from a queue of their own, and ``finish()``
-	/// waits on one.
-	private func waitUntilReady(_ input: AVAssetWriterInput) throws {
+	/// waits on one. Stops with `CancellationError` once the task is cancelled.
+	func waitUntilReady(_ input: AVAssetWriterInput) throws {
 		let deadline = Date().addingTimeInterval(60)
 		while !input.isReadyForMoreMediaData {
+			try BlockingWork.current?.check()
 			if writer.status == .failed || writer.status == .cancelled {
 				throw TimelineError.writeFailed(url, underlying: writer.error.map { TimelineError.describe($0) } ?? "the writer stopped")
 			}

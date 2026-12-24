@@ -8,6 +8,12 @@ import Foundation
 /// of the input are kept. If the limited output still overshoots the ceiling
 /// (inter-sample peaks the gain ramps create), pass two runs again with the
 /// ceiling lowered by the overshoot.
+///
+/// Only the pass that keeps the ceiling, or the last one, finishes its sink. The
+/// sink of a pass that is repeated gives up its output (``AudioSink/cancel()``), and
+/// so does that of a run that is cancelled or fails: the library's file sinks remove
+/// what they have written, and a file that was there before stays as it was.
+/// Cancelling the task stops a run before its next block with `CancellationError`.
 public enum Mastering {
 	/// Mastering targets.
 	public struct Settings: Sendable, Equatable {
@@ -85,8 +91,8 @@ public enum Mastering {
 	/// Masters a file. A silent file (no loudness above the −70 LUFS gate) is an error.
 	///
 	/// - Parameter makeSink: creates the output for the given sample rate and
-	///   channel count. It is called again (and must replace the file) if a pass
-	///   is repeated.
+	///   channel count. It is called again if a pass is repeated, after the sink of
+	///   the pass before has given up its output.
 	public static func master(
 		input url: URL,
 		settings: Settings,
@@ -121,8 +127,8 @@ public enum Mastering {
 			: try LoudnessMeter.channelWeights(channelCount: reader.channelCount, layout: reader.channelLayout)
 		// The passes read the whole file, and the sink's writes may block (an `.m4a`
 		// sink waits for its encoder): they run on a queue of their own (``BlockingWork``).
-		let inputMeasurement = try await BlockingWork.run("master") { _ in
-			try Self.measure(reader, weights: weights, downmix: settings.downmixToMono)
+		let inputMeasurement = try await BlockingWork.run("master") { cancellation in
+			try Self.measure(reader, weights: weights, downmix: settings.downmixToMono, cancellation: cancellation)
 		}
 		guard inputMeasurement.integratedLoudness.isFinite else {
 			return nil
@@ -135,30 +141,47 @@ public enum Mastering {
 		var passes = 0
 		while true {
 			passes += 1
+			try Task.checkCancellation()
 			let sink = try makeSink(reader.sampleRate, channels)
-			let (output, reduction) = try await BlockingWork.run("master") { [ceiling] _ in
-				try Self.limitPass(reader: reader, weights: weights, gain: gain, ceiling: ceiling, settings: settings, sink: sink)
+			do {
+				let (output, reduction) = try await BlockingWork.run("master") { [ceiling] cancellation in
+					try Self.limitPass(reader: reader, weights: weights, gain: gain, ceiling: ceiling, settings: settings, sink: sink, cancellation: cancellation)
+				}
+				let overshoot = output.truePeak - settings.truePeakCeiling
+				if overshoot <= 0.02 || passes == 4 {
+					// Cancelled in the last block. A sink of an app's own may not look for that.
+					try Task.checkCancellation()
+					try await sink.finish()
+					return Report(
+						input: inputMeasurement,
+						output: output,
+						gain: gain,
+						maximumGainReduction: reduction,
+						limiterCeiling: ceiling,
+						passes: passes
+					)
+				}
+				ceiling -= overshoot + 0.02
+			} catch {
+				await sink.cancel()
+				throw error
 			}
-			try await sink.finish()
-			let overshoot = output.truePeak - settings.truePeakCeiling
-			if overshoot <= 0.02 || passes == 4 {
-				return Report(
-					input: inputMeasurement,
-					output: output,
-					gain: gain,
-					maximumGainReduction: reduction,
-					limiterCeiling: ceiling,
-					passes: passes
-				)
-			}
-			ceiling -= overshoot + 0.02
+			// Too loud: this pass is never published.
+			await sink.cancel()
 		}
 	}
 
-	private static func measure(_ reader: AudioFileReader, weights: [Double], downmix: Bool) throws -> LoudnessMeasurement {
+	/// The loudness of the whole input. Stops with `CancellationError` once the task is cancelled.
+	private static func measure(
+		_ reader: AudioFileReader,
+		weights: [Double],
+		downmix: Bool,
+		cancellation: BlockingWork.Cancellation
+	) throws -> LoudnessMeasurement {
 		reader.rewind()
 		let meter = LoudnessMeter(sampleRate: reader.sampleRate, channelWeights: weights)
 		while let chunk = try reader.read() {
+			try cancellation.check()
 			meter.process(downmix ? mono(chunk) : chunk)
 		}
 		return meter.result()
@@ -181,14 +204,15 @@ public enum Mastering {
 	}
 
 	/// Writes the gained and limited input to `sink`, measuring what it writes.
-	/// The caller finishes the sink.
+	/// The caller finishes the sink. Stops with `CancellationError` once the task is cancelled.
 	private static func limitPass(
 		reader: AudioFileReader,
 		weights: [Double],
 		gain: Double,
 		ceiling: Double,
 		settings: Settings,
-		sink: any AudioSink
+		sink: any AudioSink,
+		cancellation: BlockingWork.Cancellation
 	) throws -> (LoudnessMeasurement, Double) {
 		reader.rewind()
 		let factor = Float(pow(10, gain / 20))
@@ -207,6 +231,7 @@ public enum Mastering {
 			try sink.write(chunk)
 		}
 		while let read = try reader.read() {
+			try cancellation.check()
 			var chunk = settings.downmixToMono ? mono(read) : read
 			for channel in chunk.channels.indices {
 				for index in chunk.channels[channel].indices {
@@ -215,6 +240,7 @@ public enum Mastering {
 			}
 			try emit(limiter.process(chunk))
 		}
+		try cancellation.check()
 		try emit(limiter.flush())
 		return (meter.result(), limiter.maximumGainReduction)
 	}

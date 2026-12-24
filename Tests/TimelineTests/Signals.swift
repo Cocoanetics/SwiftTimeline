@@ -99,6 +99,12 @@ enum Signals {
 		return url
 	}
 
+	/// The temporary directory a file sink writes in until it is finished.
+	static func pendingDirectory(of sink: any AudioSink) -> URL? {
+		let pending = (sink as? PCMFileWriter)?.pending ?? (sink as? AVAudioFileSink)?.pending ?? (sink as? MPEG4AudioSink)?.pending
+		return pending?.url.deletingLastPathComponent()
+	}
+
 	/// A fresh scratch directory.
 	static func temporaryDirectory() throws -> URL {
 		let url = FileManager.default.temporaryDirectory.appendingPathComponent("SwiftTimelineTests-\(UUID().uuidString)", isDirectory: true)

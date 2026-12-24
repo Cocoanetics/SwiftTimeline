@@ -40,6 +40,7 @@ public final class PCMFileWriter: AudioSink {
 	}
 
 	private let url: URL
+	let pending: PendingFile
 	private let container: Container
 	private let format: SampleFormat
 	private let sampleRate: Double
@@ -50,7 +51,8 @@ public final class PCMFileWriter: AudioSink {
 	private var ditherState: UInt64 = 0x9E37_79B9_7F4A_7C15
 	private var finished = false
 
-	/// Creates (or replaces) the file and writes a provisional header.
+	/// Starts the file with a provisional header, in a temporary place. It comes to
+	/// `url` when it is finished; a file that is there stays as it is until then.
 	public init(url: URL, container: Container, format: SampleFormat = .int24, sampleRate: Double, channelCount: Int) throws {
 		if container == .aiff, format == .float32 {
 			throw TimelineError.unsupportedOutput("AIFF output supports 16 or 24 bits; use WAV or CAF for 32-bit float")
@@ -60,11 +62,12 @@ public final class PCMFileWriter: AudioSink {
 		self.format = format
 		self.sampleRate = sampleRate
 		self.channelCount = channelCount
-		guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+		pending = try PendingFile(replacing: url)
+		guard FileManager.default.createFile(atPath: pending.url.path, contents: nil) else {
 			throw TimelineError.writeFailed(url, underlying: "cannot create the file")
 		}
 		do {
-			handle = try FileHandle(forWritingTo: url)
+			handle = try FileHandle(forWritingTo: pending.url)
 			try handle.write(contentsOf: header())
 		} catch {
 			throw TimelineError.writeFailed(url, underlying: error.localizedDescription)
@@ -130,7 +133,7 @@ public final class PCMFileWriter: AudioSink {
 		try finishSynchronously()
 	}
 
-	/// Completes the file without suspending.
+	/// Completes the file, and puts it in place, without suspending.
 	public func finishSynchronously() throws {
 		guard !finished else { return }
 		finished = true
@@ -149,6 +152,15 @@ public final class PCMFileWriter: AudioSink {
 		} catch {
 			throw TimelineError.writeFailed(url, underlying: error.localizedDescription)
 		}
+		try pending.commit()
+	}
+
+	/// Removes what has been written, unless the file is finished. A file that was
+	/// at the destination before stays.
+	public func cancel() async {
+		finished = true
+		try? handle.close()
+		pending.discard()
 	}
 
 	// MARK: - Quantisation

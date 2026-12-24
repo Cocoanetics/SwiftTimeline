@@ -14,15 +14,20 @@ struct RecordedRequest: Sendable {
 }
 
 /// Answers every request to its own host (`stub-<uuid>.test`) with one canned
-/// JSON body and records the requests. No request leaves the process.
+/// JSON body, or never, and records the requests. No request leaves the process.
 final class StubServer: @unchecked Sendable {
 	let host = "stub-\(UUID().uuidString.lowercased()).test"
-	private let body: Data
+	/// Has an element for every request, as it arrives.
+	let arrivals: AsyncStream<Void>
+	private let arrival: AsyncStream<Void>.Continuation
+	private let body: Data?
 	private let lock = NSLock()
 	private var recorded: [RecordedRequest] = []
 
-	init(json: [String: Any]) throws {
-		body = try JSONSerialization.data(withJSONObject: json)
+	/// - Parameter json: the answer; `nil` leaves every request waiting for one.
+	init(json: [String: Any]?) throws {
+		body = try json.map { try JSONSerialization.data(withJSONObject: $0) }
+		(arrivals, arrival) = AsyncStream.makeStream()
 		StubURLProtocol.register(self)
 	}
 
@@ -42,11 +47,10 @@ final class StubServer: @unchecked Sendable {
 		)
 	}
 
-	fileprivate func respond(to request: RecordedRequest) -> Data {
-		lock.withLock {
-			recorded.append(request)
-			return body
-		}
+	fileprivate func respond(to request: RecordedRequest) -> Data? {
+		lock.withLock { recorded.append(request) }
+		arrival.yield()
+		return body
 	}
 }
 
@@ -86,7 +90,7 @@ final class StubURLProtocol: URLProtocol {
 			return
 		}
 		let recorded = RecordedRequest(url: url, headers: request.allHTTPHeaderFields ?? [:], body: request.httpBody ?? Self.read(request.httpBodyStream))
-		let body = server.respond(to: recorded)
+		guard let body = server.respond(to: recorded) else { return }
 		client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
 		client?.urlProtocol(self, didLoad: body)
 		client?.urlProtocolDidFinishLoading(self)

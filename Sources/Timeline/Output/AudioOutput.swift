@@ -91,6 +91,12 @@ public struct OutputMetadata: Sendable, Equatable {
 public enum AudioOutput {
 	/// A sink writing `url` in the format its extension names.
 	///
+	/// A file at `url` is always a complete one. The sink writes in a temporary place
+	/// on the same volume and replaces what is at `url` in one step when it is
+	/// finished. If the render is cancelled or fails (``AudioSink/cancel()``), or the
+	/// sink is released unfinished, `url` stays as it was. A `url` that cannot be
+	/// written is refused here, before any audio is rendered.
+	///
 	/// MP3 is not handled here: Apple has no MP3 encoder. Use `MP3FileWriter`
 	/// from the `TimelineMP3` module.
 	public static func makeSink(
@@ -130,9 +136,10 @@ public enum AudioOutput {
 
 extension AudioOutput {
 	/// Refuses to write `output` when it is the same file as any of `inputs`,
-	/// including through a symbolic or hard link. Writing would truncate the
-	/// input before it is read again (mastering reads its input twice; a mix
-	/// reads its sources while writing).
+	/// including through a symbolic or hard link. The library's sinks would replace
+	/// the input when they finish, and a recording is often the only copy. A sink that
+	/// writes in place would truncate it before it is read again (mastering reads its
+	/// input twice; a mix reads its sources while writing).
 	public static func checkNotOverwriting(_ output: URL, inputs: [URL]) throws {
 		guard let target = fileIdentity(output) else { return }
 		for input in inputs where fileIdentity(input) == target {

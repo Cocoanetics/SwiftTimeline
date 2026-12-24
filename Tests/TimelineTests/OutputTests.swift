@@ -5,6 +5,9 @@ import Testing
 
 @Suite("Output formats")
 struct OutputTests {
+	/// A name for each format the module writes.
+	static let files = ["out.wav", "out.aiff", "out.caf", "out.flac", "out.m4a"]
+
 	private let signal = Signals.sine(frequency: 440, level: -6, seconds: 3)
 
 	private func write(_ name: String, in directory: URL, metadata: OutputMetadata = OutputMetadata(), options: AudioOutputOptions = AudioOutputOptions()) async throws -> URL {
@@ -126,6 +129,123 @@ struct OutputTests {
 		let groups = try await asset.loadChapterMetadataGroups(withTitleLocale: locale, containingItemsWithCommonKeys: [])
 		#expect(groups.count == 3)
 		#expect(abs(try await asset.load(.duration).seconds - 30) < 0.1)
+	}
+
+	@Test("A file takes its place only when it is finished, and stays if the sink is cancelled then", arguments: Self.files)
+	func finished(name: String) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent(name)
+		let previous = Data("the previous episode".utf8)
+		try previous.write(to: url)
+		let sink = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		let pending = try #require(Signals.pendingDirectory(of: sink))
+		try sink.write(signal)
+		#expect(try Data(contentsOf: url) == previous)
+		try await sink.finish()
+		await sink.cancel()
+		#expect(try AudioFileReader(url: url).readAll().frameCount >= signal.frameCount)
+		#expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [name])
+		#expect(!FileManager.default.fileExists(atPath: pending.path))
+	}
+
+	@Test("A sink that is cancelled, or released unfinished, leaves the file that is there and nothing else", arguments: Self.files, [true, false])
+	func unfinished(name: String, isCancelled: Bool) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent(name)
+		let previous = Data("the previous episode".utf8)
+		try previous.write(to: url)
+		var sink: (any AudioSink)? = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		let pending = try #require(sink.flatMap(Signals.pendingDirectory(of:)))
+		try sink?.write(signal)
+		#expect(FileManager.default.fileExists(atPath: pending.path))
+		if isCancelled {
+			await sink?.cancel()
+		} else {
+			sink = nil
+		}
+		#expect(try Data(contentsOf: url) == previous)
+		#expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [name])
+		#expect(!FileManager.default.fileExists(atPath: pending.path))
+	}
+
+	@Test("Of two sinks for one file, the last to finish wins; each file is complete", arguments: Self.files)
+	func sameFile(name: String) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent(name)
+		let short = Signals.sine(level: -12, seconds: 1)
+		let first = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		try first.write(signal)
+		let second = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		try second.write(short)
+		try await first.finish()
+		#expect(try AudioFileReader(url: url).readAll().frameCount >= signal.frameCount)
+		try await second.finish()
+		let frames = try AudioFileReader(url: url).readAll().frameCount
+		#expect(frames >= short.frameCount && frames < signal.frameCount)
+	}
+
+	@Test("An output that cannot be written is refused with the reason, before any audio", arguments: Self.files)
+	func unwritable(name: String) throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent("missing").appendingPathComponent(name)
+		#expect {
+			_ = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		} throws: { error in
+			"\(error)".contains("No such file or directory")
+		}
+	}
+
+	@Test("A file whose encoder lost audio does not take the place of a good one", arguments: ["out.caf", "out.flac"])
+	func incomplete(name: String) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent(name)
+		let previous = Data("the previous episode".utf8)
+		try previous.write(to: url)
+		let sink = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		let pending = try #require(Signals.pendingDirectory(of: sink))
+		try sink.write(signal)
+		// What a full disk does: the audio is not there, and Core Audio does not say so.
+		try #require(truncate(pending.appendingPathComponent(name).path, 0) == 0)
+		await #expect(throws: TimelineError.self) { try await sink.finish() }
+		await sink.cancel()
+		#expect(try Data(contentsOf: url) == previous)
+		#expect(!FileManager.default.fileExists(atPath: pending.path))
+	}
+
+	/// What a disk leaves that has no room for the last packets, but some for the length.
+	@Test("Audio missing at the end of a file is noticed although its length is right", arguments: ["out.caf", "out.flac"])
+	func missingEnd(name: String) async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = try await write(name, in: directory)
+		let frames = Int64(signal.frameCount)
+		#expect(AVAudioFileSink.holds(frames, at: url))
+		let size = try Data(contentsOf: url).count
+		try #require(truncate(url.path, off_t(size - 1024)) == 0)
+		#expect(try AVAudioFile(forReading: url).length == frames)
+		#expect(!AVAudioFileSink.holds(frames, at: url))
+	}
+
+	/// Core Audio writes a FLAC in blocks of 4608 frames, and only zeros when there is less than one.
+	@Test("A very short FLAC is complete or an error, never a broken file")
+	func shortFLAC() async throws {
+		let directory = try Signals.temporaryDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let url = directory.appendingPathComponent("out.flac")
+		let audio = Signals.sine(level: -12, seconds: 0.05)
+		let sink = try AudioOutput.makeSink(url: url, sampleRate: 48000, channelCount: 2)
+		try sink.write(audio)
+		do {
+			try await sink.finish()
+			#expect(try AudioFileReader(url: url).readAll().frameCount == audio.frameCount)
+		} catch is TimelineError {
+			#expect(!FileManager.default.fileExists(atPath: url.path))
+		}
 	}
 
 	@Test("An output that is the input — directly, by symlink or by hard link — is refused")
