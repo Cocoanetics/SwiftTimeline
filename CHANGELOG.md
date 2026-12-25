@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
 ### Added
 - Video render (`VideoRenderer`, `timeline render project.json -o episode.mp4 [--size 1920x1080 --fps 30]`): the speakers of each `speaker_metadata` track with their avatars, name plates and volume bars, plus image, title and video clips, over the mastered mix, as H.264 + AAC in `.mp4`, `.m4v` or `.mov`. Frames are drawn by a custom `AVVideoCompositing` compositor with Core Graphics; the same project gives the same frames.
 - Per-track RMS levels recorded while the mix renders (`TrackLevelRecorder`, `TrackLevels`, `MixRenderer.render(plan:to:levels:)`); the volume bars follow them, counted only while one of the speaker's own clips plays.
@@ -13,6 +15,8 @@ All notable changes to this project are documented here. The format follows
 - `Mastering.masterIfAudible`: masters like `master`, but returns `nil` for a silent input instead of failing. `timeline render` uses it, so a silent mix becomes the soundtrack as it is.
 - Cancelling the task of a mix or a mastering run stops it before its next block with `CancellationError`; it used to run to its end. A wait for the `.m4a` encoder ends, too, and a render cancelled while an ElevenLabs take is generated ends as cancelled rather than as failed.
 - `AudioSink.cancel()`: called when the render is cancelled or fails, and for a mastering pass that is about to be repeated, so a sink can clean up. It does nothing by default; the file sinks remove what they have written. A sink of your own that wraps another one has to pass the call on.
+- `TimelineElevenLabs` behind the `ElevenLabs` package trait (off by default): `ElevenLabsClipSourceResolver` generates missing ElevenLabs takes with SwiftElevenLabs' `with-timestamps` endpoint and writes the character timing next to each take; `timeline mix --generate` uses it with `ELEVENLABS_API_KEY`. Existing takes are never regenerated.
+- Subtitles use a generated take's timing sidecar (`<take file>.alignment.json`, e.g. `host.mp3.alignment.json`) when the clip has no `alignment`.
 
 ### Changed
 - The `.m4a` writer and the movie writer share the PCM-to-`CMSampleBuffer` code.
@@ -40,5 +44,3 @@ All notable changes to this project are documented here. The format follows
 - Chapter export (Podcasting 2.0 JSON, plain text, FFmetadata) and subtitles (SRT, WebVTT) from clip text and alignment.
 - `timeline` CLI: `mix`, `measure`, `master`, `chapters`, `subtitles`.
 - Agent skill in `Skills/timeline/SKILL.md`.
-- `TimelineElevenLabs` behind the `ElevenLabs` package trait (off by default): `ElevenLabsClipSourceResolver` generates missing ElevenLabs takes with SwiftElevenLabs' `with-timestamps` endpoint and writes the character timing next to each take; `timeline mix --generate` uses it with `ELEVENLABS_API_KEY`. Existing takes are never regenerated.
-- Subtitles use a generated take's timing sidecar (`<take file>.alignment.json`, e.g. `host.mp3.alignment.json`) when the clip has no `alignment`.
