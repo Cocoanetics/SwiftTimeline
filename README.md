@@ -217,7 +217,7 @@ Cancel the task that runs a mix, a mastering run or a video render, and it stops
 
 A file at the output is always a complete one. Every render writes to a temporary file on the same volume and moves it into place in one step when it is complete, so the volume needs room for the old file and the new one.
 
-- **A render that is cancelled or fails** removes its temporary file. Only a process that is killed, with Ctrl-C too, leaves it behind, in the place the system has for such files on that volume.
+- **A render that is cancelled or fails** removes its temporary file. The `timeline` tool cancels its render when it gets Ctrl-C or `kill`, and exits with 130 or 143 once the file is gone; a second signal ends it at once. Only a process that ends without that, as with `kill -9`, leaves the file behind, in the place the system has for such files on that volume.
 - **Two renders to the same file** don't disturb each other. The one that finishes last wins.
 - **An output that cannot be written** is refused before anything is written: its folder is missing or read-only, or the file there is write-protected.
 

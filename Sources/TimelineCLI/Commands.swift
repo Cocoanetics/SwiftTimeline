@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 import Timeline
 
-struct MixCommand: AsyncParsableCommand {
+struct MixCommand: RenderingCommand {
 	static let configuration = CommandConfiguration(
 		commandName: "mix",
 		abstract: "Render a project's tracks to one audio file (offline, deterministic).",
@@ -32,7 +32,7 @@ struct MixCommand: AsyncParsableCommand {
 	@Flag(name: .long, help: "Print the render report as JSON.")
 	var json = false
 
-	func run() async throws {
+	func render() async throws {
 		let project = try Project.load(contentsOf: URL(fileURLWithPath: project))
 		let renderer = MixRenderer(project: project, resolver: try generate ? ElevenLabsGeneration.resolver() : FileClipSourceResolver())
 		let plan = try await renderer.plan(sampleRate: sampleRate, channelCount: channels)
@@ -94,7 +94,7 @@ struct MeasureCommand: AsyncParsableCommand {
 	}
 }
 
-struct MasterCommand: AsyncParsableCommand {
+struct MasterCommand: RenderingCommand {
 	static let configuration = CommandConfiguration(
 		commandName: "master",
 		abstract: "Bring a file to a loudness target with one gain, then limit its true peak (two-pass).",
@@ -131,7 +131,7 @@ struct MasterCommand: AsyncParsableCommand {
 	@Flag(name: .long, help: "Print the mastering report as JSON.")
 	var json = false
 
-	func run() async throws {
+	func render() async throws {
 		let inputURL = URL(fileURLWithPath: input)
 		let outputURL = URL(fileURLWithPath: output)
 		try AudioOutput.checkNotOverwriting(outputURL, inputs: [inputURL] + [project, cover].compactMap { $0.map(URL.init(fileURLWithPath:)) })
@@ -175,7 +175,7 @@ struct MasterCommand: AsyncParsableCommand {
 	}
 }
 
-struct RenderCommand: AsyncParsableCommand {
+struct RenderCommand: RenderingCommand {
 	static let configuration = CommandConfiguration(
 		commandName: "render",
 		abstract: "Render a project to a video: speaker avatars, names and volume bars over the mastered audio.",
@@ -244,7 +244,7 @@ struct RenderCommand: AsyncParsableCommand {
 	@Flag(name: .long, help: "Print the render report as JSON.")
 	var json = false
 
-	func run() async throws {
+	func render() async throws {
 		let projectURL = URL(fileURLWithPath: project)
 		let project = try Project.load(contentsOf: projectURL)
 		var format = VideoFormat(project: project)

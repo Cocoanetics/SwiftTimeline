@@ -77,7 +77,10 @@ let package = Package(
 		),
 		.testTarget(
 			name: "TimelineTests",
-			dependencies: ["Timeline"],
+			dependencies: [
+				"Timeline",
+				.target(name: "TimelineCLI", condition: .when(platforms: [.macOS]))
+			],
 			path: "Tests/TimelineTests",
 			resources: [
 				.copy("Fixtures")

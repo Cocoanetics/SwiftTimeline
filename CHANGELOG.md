@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `timeline mix`, `master` and `render` no longer leave a temporary file behind when they are stopped with Ctrl-C or `kill`: SIGINT and SIGTERM cancel the render, and the tool exits with 130 or 143 once the file is gone. A second signal ends it at once.
+
 ## [1.1.0] - 2026-12-25
 
 ### Added
